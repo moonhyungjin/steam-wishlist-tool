@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { STEAM_TAG_NAMES } from "../../steamTags";
 import { parseCountry } from "../../countries";
+import { fetchUpstream, parseAppids } from "../../serverUtil";
 
 // Seeded from the static snapshot so the common case never needs a network round-trip; only
 // grows at runtime if a request hits a tagid the snapshot doesn't have (Valve added it since).
@@ -8,12 +9,10 @@ let tagMapCache: Record<number, string> = { ...STEAM_TAG_NAMES };
 async function resolveTagNames(ids: number[]): Promise<Record<number, string>> {
   if (ids.every((id) => id in tagMapCache)) return tagMapCache;
   try {
-    const r = await fetch(
+    const r = await fetchUpstream(
       "https://api.steampowered.com/IStoreService/GetTagList/v1/?language=koreana",
-      {
-        cache: "no-store",
-      },
     );
+    if (!r.ok) return tagMapCache;
     const data = await r.json();
     for (const t of data.response?.tags ?? []) tagMapCache[t.tagid] = t.name;
   } catch {
@@ -26,18 +25,10 @@ async function resolveTagNames(ids: number[]): Promise<Record<number, string>> {
 export async function GET(request: NextRequest) {
   const raw = request.nextUrl.searchParams.get("appids");
   if (!raw) return NextResponse.json({ error: "appids가 필요합니다." }, { status: 400 });
-  const appids = [
-    ...new Set(
-      raw
-        .split(",")
-        .map(Number)
-        .filter((x) => Number.isInteger(x) && x > 0),
-    ),
-  ];
   // A GET request with ~250 ids in the input_json query string starts hitting URL-length limits
   // on this endpoint; 200 leaves comfortable margin.
-  if (!appids.length || appids.length > 200)
-    return NextResponse.json({ error: "appids는 1~200개까지입니다." }, { status: 400 });
+  const appids = parseAppids(raw, 200);
+  if (!Array.isArray(appids)) return appids;
 
   // Store region (price currency/availability) comes from the client's 국가 설정; language stays
   // Korean regardless, since that's the app's UI language, not something the region implies.
@@ -59,10 +50,16 @@ export async function GET(request: NextRequest) {
     },
   });
   const url = `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(inputJson)}`;
-  const response = await fetch(url, { cache: "no-store" });
-  if (!response.ok) return NextResponse.json({ games: {} });
-  const data = await response.json();
-  const storeItems = data.response?.store_items ?? [];
+  let storeItems;
+  try {
+    const response = await fetchUpstream(url);
+    if (!response.ok)
+      return NextResponse.json({ error: `Steam 요청 실패 (${response.status})` }, { status: 502 });
+    const data = await response.json();
+    storeItems = data.response?.store_items ?? [];
+  } catch {
+    return NextResponse.json({ error: "Steam에 연결하지 못했습니다." }, { status: 502 });
+  }
   const allTagIds = [...new Set(storeItems.flatMap((item: any) => item.tagids ?? []))] as number[];
   const tagMap = await resolveTagNames(allTagIds);
 
@@ -88,8 +85,8 @@ export async function GET(request: NextRequest) {
           item.assets.asset_url_format.replace("${FILENAME}", headerFile)
         : null;
     // Parallel arrays, same order/length - genres is names (display), genreIds is the raw tagids
-    // (used for allowlist matching client-side, since tag names alone are one Valve rename away
-    // from silently breaking the string-based GENRE_ALLOWLIST/GENRE_LEVEL_ALLOWLIST matches).
+    // (what the client matches GENRE_ALLOWLIST_IDS/GENRE_LEVEL_ALLOWLIST_IDS against - a tag name
+    // is one Valve rename away from silently breaking a name-based match).
     const tagIds: number[] = (item.tagids ?? []).filter((id: number) => tagMap[id]).slice(0, 15);
     const genres = tagIds.map((id: number) => tagMap[id]);
     const finalPrice = opt ? Number(opt.final_price_in_cents) : null;

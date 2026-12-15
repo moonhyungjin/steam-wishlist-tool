@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseCountry } from "../../countries";
+import { fetchUpstream } from "../../serverUtil";
 
 // Backs the manual-add autocomplete (Epic/STOVE games etc.) - Steam's public search doesn't need
 // a key or ownership, so it works as a general "does this game exist on Steam" name lookup even
@@ -18,9 +19,14 @@ export async function GET(request: NextRequest) {
   url.searchParams.set("term", term.replace(/-/g, " "));
   url.searchParams.set("cc", parseCountry(request.nextUrl.searchParams.get("cc")).toLowerCase());
   url.searchParams.set("l", "koreana");
-  const response = await fetch(url, { cache: "no-store" });
-  if (!response.ok) return NextResponse.json({ items: [] });
-  const data = await response.json();
+  let data;
+  try {
+    const response = await fetchUpstream(url);
+    if (!response.ok) return NextResponse.json({ items: [] });
+    data = await response.json();
+  } catch {
+    return NextResponse.json({ items: [] });
+  }
 
   const items = (data.items ?? [])
     .filter((it: { type: string }) => it.type === "app" || it.type === "dlc")

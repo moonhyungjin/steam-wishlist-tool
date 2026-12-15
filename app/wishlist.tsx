@@ -34,6 +34,7 @@ import {
   CARD_MIN_WIDTH,
   CARD_NARROW_BREAKPOINT,
   CARD_ROW_HEIGHT,
+  isSteamId64,
 } from "./constants";
 import {
   GENRE_LEVELS_ENABLED,
@@ -681,7 +682,7 @@ export default function Wishlist() {
   }
   async function loadWishlistWith(gamesOverride?: Record<number, Game>) {
     const id = steamId.trim();
-    if (!/^\d{17}$/.test(id)) {
+    if (!isSteamId64(id)) {
       setWlError("17자리 Steam ID64를 입력하세요.");
       return;
     }
@@ -770,7 +771,7 @@ export default function Wishlist() {
   }
   async function loadLibrary() {
     const id = steamId.trim();
-    if (!/^\d{17}$/.test(id)) {
+    if (!isSteamId64(id)) {
       setLibError("17자리 Steam ID64를 입력하세요.");
       return;
     }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { linkVerified } from "../../../../syncAuth";
 import { allowedOrigins, verifyAssertion } from "../../../../steamOpenId";
+import { PRODUCTION_URL } from "../../../../siteMeta";
 import {
   COOKIE_PATH,
   NONCE_COOKIE,
@@ -16,10 +17,7 @@ import {
 // ?steamLink=ok|mismatch|expired|fail - the page reads it once and shows the result.
 export async function GET(request: NextRequest) {
   const origin = request.nextUrl.origin;
-  const home = new URL(
-    "/",
-    allowedOrigins().has(origin) ? origin : "https://steam-wishlist-tool.vercel.app",
-  );
+  const home = new URL("/", allowedOrigins().has(origin) ? origin : PRODUCTION_URL);
   const finish = (result: "ok" | "mismatch" | "expired" | "fail") => {
     home.searchParams.set("steamLink", result);
     const res = NextResponse.redirect(home, 303);
@@ -34,17 +32,22 @@ export async function GET(request: NextRequest) {
 
   const client = getRedis();
   if (!client) return finish("fail");
-  // Taken out before Steam is asked, so the same assertion can never be used twice - not even when
-  // two requests with it arrive at once, or when the check below fails.
-  const pending = await client.getdel<PendingLink>(pendingKey(nonce));
-  if (!pending) return finish("expired");
-  // The user cancelled on Steam's page.
-  if (request.nextUrl.searchParams.get("openid.mode") === "cancel") return finish("fail");
+  // A Redis error must still end on the home page (with the cookie cleared), not a raw 500.
+  try {
+    // Taken out before Steam is asked, so the same assertion can never be used twice - not even
+    // when two requests with it arrive at once, or when the check below fails.
+    const pending = await client.getdel<PendingLink>(pendingKey(nonce));
+    if (!pending) return finish("expired");
+    // The user cancelled on Steam's page.
+    if (request.nextUrl.searchParams.get("openid.mode") === "cancel") return finish("fail");
 
-  const result = await verifyAssertion(request.nextUrl.searchParams, { origin, nonce });
-  if (!result.ok) return finish("fail");
-  if (result.steamId !== pending.steamId) return finish("mismatch");
+    const result = await verifyAssertion(request.nextUrl.searchParams, { origin, nonce });
+    if (!result.ok) return finish("fail");
+    if (result.steamId !== pending.steamId) return finish("mismatch");
 
-  await linkVerified(client, pending.steamId, pending.tokenHash, Date.now());
-  return finish("ok");
+    await linkVerified(client, pending.steamId, pending.tokenHash, Date.now());
+    return finish("ok");
+  } catch {
+    return finish("fail");
+  }
 }

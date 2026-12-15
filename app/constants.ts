@@ -101,6 +101,7 @@ export const COUNTRY_STORAGE_KEY = "country";
 // missing the new fields forever, since "resume from cache" treats them as already loaded.
 export const CACHE_VERSION = 13;
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const isSteamId64 = (s: unknown): s is string => typeof s === "string" && /^\d{17}$/.test(s);
 // Fixed row slot for the virtualized list: the row content renders at ROW_HEIGHT - ROW_GAP,
 // leaving ROW_GAP of empty space below it as the visual gap between rows.
 export const ROW_HEIGHT = 146;

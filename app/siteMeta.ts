@@ -1,7 +1,7 @@
 // Shared link-preview identity. Metadata that sets its own `openGraph` replaces the parent's
 // wholesale rather than merging, so every page that defines one (about, poll) has to name the
 // image itself - hence a shared constant instead of relying on the root layout's default.
-const PRODUCTION_URL = "https://steam-wishlist-tool.vercel.app";
+export const PRODUCTION_URL = "https://steam-wishlist-tool.vercel.app";
 
 // Relative image paths in og: tags need an absolute base to resolve against. Falls back to the
 // known production domain (not localhost) outside dev, so a missing Vercel system env var can

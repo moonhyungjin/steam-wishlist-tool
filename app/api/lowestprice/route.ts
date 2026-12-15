@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Redis } from "@upstash/redis";
+import { fetchUpstream, getRedis, parseAppids } from "../../serverUtil";
+import type { LowestPrice } from "../../types";
 import { DEFAULT_COUNTRY, parseCountry } from "../../countries";
 
 // All-time-low price via IsThereAnyDeal (https://isthereanydeal.com) - Steam's own store API has
@@ -20,22 +21,6 @@ const PRICE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // enrichMetacritic/enrichAchievements on the client.
 const REFRESH_BATCH_CAP = 40;
 
-let redis: Redis | null | undefined;
-function getRedis(): Redis | null {
-  if (redis !== undefined) return redis;
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  redis = url && token ? new Redis({ url, token }) : null;
-  return redis;
-}
-
-type LowestPrice = {
-  amount: number;
-  currency: string;
-  cut: number;
-  shop: string;
-  timestamp: string | null;
-};
 type PriceCacheEntry = {
   appid: number;
   // null = looked up, ITAD has no matching game for this appid - cached too, so a delisted/
@@ -49,16 +34,8 @@ type PriceCacheEntry = {
 export async function GET(request: NextRequest) {
   const raw = request.nextUrl.searchParams.get("appids");
   if (!raw) return NextResponse.json({ error: "appids가 필요합니다." }, { status: 400 });
-  const appids = [
-    ...new Set(
-      raw
-        .split(",")
-        .map(Number)
-        .filter((x) => Number.isInteger(x) && x > 0),
-    ),
-  ];
-  if (!appids.length || appids.length > 200)
-    return NextResponse.json({ error: "appids는 1~200개까지입니다." }, { status: 400 });
+  const appids = parseAppids(raw, 200);
+  if (!Array.isArray(appids)) return appids;
 
   const client = getRedis();
   if (!client) return NextResponse.json({ prices: {}, configured: false });
@@ -90,13 +67,15 @@ export async function GET(request: NextRequest) {
   if (toRefresh.length && apiKey) {
     try {
       const shopIds = toRefresh.map((id) => `app/${id}`);
-      const lookupRes = await fetch(`${ITAD_BASE}/lookup/id/shop/${STEAM_SHOP_ID}/v1`, {
+      const lookupRes = await fetchUpstream(`${ITAD_BASE}/lookup/id/shop/${STEAM_SHOP_ID}/v1`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "ITAD-API-Key": apiKey },
         body: JSON.stringify(shopIds),
-        cache: "no-store",
       });
-      const lookup: Record<string, string | null> = lookupRes.ok ? await lookupRes.json() : {};
+      // A failed lookup says nothing about which games ITAD has - caching its empty answer would
+      // mark every one of these "no price data" for a full TTL. Leave them stale; retried later.
+      if (!lookupRes.ok) throw new Error(`ITAD lookup ${lookupRes.status}`);
+      const lookup: Record<string, string | null> = await lookupRes.json();
 
       const itadIdToAppid = new Map<string, number>();
       // Only appids that resolved to null (confirmed "not on ITAD") start here - ones with a real
@@ -125,13 +104,12 @@ export async function GET(request: NextRequest) {
         // has ever charged for it (confirmed live: My Time at Sandrock and Inkulinati were both
         // exactly at their real Steam all-time-low, but historylow's cross-store low was cheaper
         // elsewhere, so the badge never lit up).
-        const historyRes = await fetch(
+        const historyRes = await fetchUpstream(
           `${ITAD_BASE}/games/storelow/v2?country=${country}&shops=${STEAM_SHOP_ID}`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json", "ITAD-API-Key": apiKey },
             body: JSON.stringify([...itadIdToAppid.keys()]),
-            cache: "no-store",
           },
         );
         if (historyRes.ok) {
@@ -167,10 +145,12 @@ export async function GET(request: NextRequest) {
         // cached nor returned this request - they stay "stale" and get retried next time.
       }
 
-      // set() per key (not mset) since each needs its own TTL-bearing JSON value - Upstash's
-      // pipeline batches these into one round trip anyway when called concurrently.
+      // set() per key (not mset) since each needs its own TTL. A stale entry is never served
+      // (it's re-fetched), so expiring it then only stops dead keys piling up.
       await Promise.all(
-        Object.values(freshEntries).map((entry) => client.set(cacheKey(entry.appid), entry)),
+        Object.values(freshEntries).map((entry) =>
+          client.set(cacheKey(entry.appid), entry, { ex: PRICE_CACHE_TTL_MS / 1000 }),
+        ),
       );
       for (const entry of Object.values(freshEntries)) prices[entry.appid] = entry.low;
     } catch {

@@ -1,15 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Redis } from "@upstash/redis";
-import { POLL_TTL_SECONDS, type PollData } from "../route";
+import { NO_DB_ERROR, getRawRedis, getRedis } from "../../../serverUtil";
 
-let redis: Redis | null | undefined;
-function getRedis(): Redis | null {
-  if (redis !== undefined) return redis;
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  redis = url && token ? new Redis({ url, token }) : null;
-  return redis;
-}
+const NOT_FOUND = "투표를 찾을 수 없어요. 링크가 만료(30일) 되었거나 잘못됐을 수 있어요.";
+import { POLL_TTL_SECONDS, type PollData } from "../route";
 
 export async function GET(
   _request: NextRequest,
@@ -17,14 +10,9 @@ export async function GET(
 ) {
   const { pollId } = await params;
   const client = getRedis();
-  if (!client)
-    return NextResponse.json({ error: "서버 DB가 설정되어 있지 않습니다." }, { status: 503 });
+  if (!client) return NextResponse.json({ error: NO_DB_ERROR }, { status: 503 });
   const data = await client.get<PollData>(`poll:${pollId}`);
-  if (!data)
-    return NextResponse.json(
-      { error: "투표를 찾을 수 없어요. 링크가 만료(30일) 되었거나 잘못됐을 수 있어요." },
-      { status: 404 },
-    );
+  if (!data) return NextResponse.json({ error: NOT_FOUND }, { status: 404 });
   return NextResponse.json(data);
 }
 
@@ -46,15 +34,7 @@ return 1
 `;
 const MAX_VOTE_ATTEMPTS = 25;
 
-// The compare needs the stored text byte for byte, so this client skips Upstash's JSON parsing.
-let rawRedis: Redis | null | undefined;
-function getRawRedis(): Redis | null {
-  if (rawRedis !== undefined) return rawRedis;
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  rawRedis = url && token ? new Redis({ url, token, automaticDeserialization: false }) : null;
-  return rawRedis;
-}
+// The compare needs the stored text byte for byte, hence the raw (non-JSON-parsing) client.
 
 export async function POST(
   request: NextRequest,
@@ -65,17 +45,12 @@ export async function POST(
   const appid = Number(body?.appid);
   const previousAppid = body?.previousAppid != null ? Number(body.previousAppid) : null;
   const client = getRawRedis();
-  if (!client)
-    return NextResponse.json({ error: "서버 DB가 설정되어 있지 않습니다." }, { status: 503 });
+  if (!client) return NextResponse.json({ error: NO_DB_ERROR }, { status: 503 });
 
   const key = `poll:${pollId}`;
   for (let attempt = 0; attempt < MAX_VOTE_ATTEMPTS; attempt++) {
     const raw = await client.get<string>(key);
-    if (!raw)
-      return NextResponse.json(
-        { error: "투표를 찾을 수 없어요. 링크가 만료(30일) 되었거나 잘못됐을 수 있어요." },
-        { status: 404 },
-      );
+    if (!raw) return NextResponse.json({ error: NOT_FOUND }, { status: 404 });
     const data: PollData = JSON.parse(raw);
     if (!Number.isInteger(appid) || !(appid in data.votes))
       return NextResponse.json({ error: "유효하지 않은 후보예요." }, { status: 400 });

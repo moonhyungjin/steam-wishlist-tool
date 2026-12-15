@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { TOKEN_RE, hashToken, syncKeyPrefix } from "../../../../syncAuth";
 import { allowedOrigins, loginUrl } from "../../../../steamOpenId";
+import { isSteamId64 } from "../../../../constants";
 import {
   COOKIE_PATH,
   NONCE_COOKIE,
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "동기화 토큰이 필요합니다." }, { status: 401 });
   const body = await request.json().catch(() => null);
   const steamId = body?.steamId;
-  if (typeof steamId !== "string" || !/^\d{17}$/.test(steamId))
+  if (!isSteamId64(steamId))
     return NextResponse.json({ error: "steamId가 필요합니다." }, { status: 400 });
 
   const client = getRedis();

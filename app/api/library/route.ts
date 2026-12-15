@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isSteamId64 } from "../../constants";
+import { NO_KEY_ERROR, STEAM_ID_ERROR, fetchUpstream, jsonError } from "../../serverUtil";
 
 export async function GET(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid");
   // GetOwnedGames just needs *a* valid key for Valve's own rate limiting - it doesn't have to
-  // belong to the profile being looked up - so a visitor with no key of their own can still load
-  // any public library by falling back to a server-side key from env (see /api/profile).
-  const key = request.nextUrl.searchParams.get("key") || process.env.STEAM_API_KEY;
-  if (!steamId) return NextResponse.json({ error: "steamid가 필요합니다." }, { status: 400 });
-  if (!/^\d{17}$/.test(steamId))
-    return NextResponse.json({ error: "Steam ID64는 17자리 숫자여야 합니다." }, { status: 400 });
-  if (!key) return NextResponse.json({ error: "Steam API 키가 필요합니다." }, { status: 400 });
+  // belong to the profile being looked up, so the server's own key serves every visitor.
+  const key = process.env.STEAM_API_KEY;
+  if (!steamId) return jsonError("steamid가 필요합니다.", 400);
+  if (!isSteamId64(steamId)) return jsonError(STEAM_ID_ERROR, 400);
+  if (!key) return jsonError(NO_KEY_ERROR, 503);
 
   const url = new URL("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/");
   url.searchParams.set("key", key);
@@ -17,12 +17,9 @@ export async function GET(request: NextRequest) {
   url.searchParams.set("include_appinfo", "false");
   url.searchParams.set("include_played_free_games", "true");
   try {
-    const response = await fetch(url, {
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
+    const response = await fetchUpstream(url, { headers: { Accept: "application/json" } });
     if (response.status === 401 || response.status === 403) {
-      return NextResponse.json({ error: "API 키가 올바르지 않습니다." }, { status: 401 });
+      return jsonError("서버의 Steam API 키가 거부되었습니다.", 502);
     }
     if (!response.ok) {
       return NextResponse.json(

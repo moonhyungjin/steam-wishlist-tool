@@ -1,5 +1,6 @@
 "use client";
 import type { View } from "./types";
+import { isSteamId64 } from "./constants";
 
 // The page side of "Steam으로 로그인" (server side: app/api/auth/steam). Signing in is a full-page
 // trip to steamcommunity.com and back, and the server always sends the browser back to "/" - the
@@ -43,10 +44,7 @@ export function takeSteamLinkReturn(): {
   } catch {}
   return {
     result: RESULTS.has(raw as SteamLinkResult) ? (raw as SteamLinkResult) : "fail",
-    steamId:
-      typeof saved.steamId === "string" && /^\d{17}$/.test(saved.steamId)
-        ? saved.steamId
-        : undefined,
+    steamId: isSteamId64(saved.steamId) ? saved.steamId : undefined,
     view: saved.view === "library" || saved.view === "wishlist" ? saved.view : undefined,
   };
 }

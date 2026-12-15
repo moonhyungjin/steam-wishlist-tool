@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { SyncLinkState } from "../useSyncedData";
 import { getSyncToken } from "../syncToken";
+import { isSteamId64 } from "../constants";
 import { CloseButton } from "./CloseButton";
 
 // Cross-device sync needs no account: the first browser to save claims the record with a secret
@@ -27,7 +28,7 @@ export function SyncPanel({
   const [copied, setCopied] = useState(false);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
-  const ready = /^\d{17}$/.test(steamId);
+  const ready = isSteamId64(steamId);
   const code = ready ? getSyncToken(steamId) : null;
   return (
     <div className="myPollsPanel">
