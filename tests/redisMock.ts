@@ -1,0 +1,147 @@
+// In-memory stand-in for Upstash, shared by the route tests. Use it with:
+//   vi.mock("@upstash/redis", () => import("./redisMock"));
+// so the routes' real logic runs against it.
+// Hashes live in the same map as Map<field, string>; hgetall JSON-parses values the way Upstash's
+// automatic deserialization does.
+export const store = new Map<string, unknown>();
+const hash = (k: string) => {
+  if (!store.has(k)) store.set(k, new Map<string, string>());
+  return store.get(k) as Map<string, string>;
+};
+const parse = (v: string) => {
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+};
+const commands = {
+  async get(k: string) {
+    return store.has(k) ? store.get(k) : null;
+  },
+  async set(k: string, v: unknown, opts?: { nx?: boolean }) {
+    if (opts?.nx && store.has(k)) return null;
+    store.set(k, v);
+    return "OK";
+  },
+  async exists(k: string) {
+    return store.has(k) ? 1 : 0;
+  },
+  async expire() {
+    return 1;
+  },
+  async del(...keys: string[]) {
+    let n = 0;
+    for (const k of keys) if (store.delete(k)) n++;
+    return n;
+  },
+  async getdel(k: string) {
+    const v = store.has(k) ? store.get(k) : null;
+    store.delete(k);
+    return v;
+  },
+  async incr(k: string) {
+    const v = Number(store.get(k) ?? 0) + 1;
+    store.set(k, v);
+    return v;
+  },
+  // Sorted sets as Map<member, score>, sets as Set<member>.
+  async zadd(k: string, ...args: ({ score: number; member: string } | { nx?: true; xx?: true })[]) {
+    const opts = "score" in args[0] ? {} : (args.shift() as { nx?: true; xx?: true });
+    if (!store.has(k)) store.set(k, new Map<string, number>());
+    const z = store.get(k) as Map<string, number>;
+    let added = 0;
+    for (const { score, member } of args as { score: number; member: string }[]) {
+      if (opts.nx && z.has(member)) continue;
+      if (opts.xx && !z.has(member)) continue;
+      if (!z.has(member)) added++;
+      z.set(member, score);
+    }
+    return added;
+  },
+  async zcard(k: string) {
+    return (store.get(k) as Map<string, number> | undefined)?.size ?? 0;
+  },
+  async zscore(k: string, m: string) {
+    return (store.get(k) as Map<string, number> | undefined)?.get(m) ?? null;
+  },
+  async zrange(k: string, start: number, stop: number, opts?: { withScores?: boolean }) {
+    const sorted = [...((store.get(k) as Map<string, number> | undefined) ?? new Map())].sort(
+      (a, b) => a[1] - b[1],
+    );
+    const n = sorted.length;
+    const from = start < 0 ? Math.max(0, n + start) : start;
+    const to = stop < 0 ? n + stop : Math.min(stop, n - 1);
+    const picked = sorted.slice(from, to + 1);
+    return opts?.withScores ? picked.flat() : picked.map(([m]) => m);
+  },
+  async zrem(k: string, ...members: string[]) {
+    const z = store.get(k) as Map<string, number> | undefined;
+    for (const m of members) z?.delete(m);
+    return members.length;
+  },
+  async zremrangebyrank(k: string, start: number, stop: number) {
+    const doomed = (await commands.zrange(k, start, stop)) as string[];
+    return commands.zrem(k, ...doomed);
+  },
+  async sadd(k: string, ...members: string[]) {
+    if (!store.has(k)) store.set(k, new Set<string>());
+    for (const m of members) (store.get(k) as Set<string>).add(m);
+    return members.length;
+  },
+  async smembers(k: string) {
+    return [...((store.get(k) as Set<string> | undefined) ?? [])];
+  },
+  async scard(k: string) {
+    return (store.get(k) as Set<string> | undefined)?.size ?? 0;
+  },
+  async hset(k: string, kv: Record<string, string>) {
+    for (const [f, v] of Object.entries(kv)) hash(k).set(f, v);
+    return Object.keys(kv).length;
+  },
+  async hdel(k: string, ...fields: string[]) {
+    for (const f of fields) hash(k).delete(f);
+    return 1;
+  },
+  async hgetall(k: string) {
+    const h = store.get(k) as Map<string, string> | undefined;
+    return h?.size ? Object.fromEntries([...h].map(([f, v]) => [f, parse(v)])) : null;
+  },
+  // Stands in for the route's one Lua script (SEED_SCRIPT): skip if the marker exists, else write
+  // the (key, field, value) triples and set the marker - all at once, as Redis would.
+  async eval(_script: string, keys: string[], args: string[]) {
+    if (store.has(keys[0])) return 0;
+    for (let i = 1; i < args.length; i += 3) hash(args[i]).set(args[i + 1], args[i + 2]);
+    store.set(keys[0], parse(args[0]));
+    return 1;
+  },
+};
+export class Redis {
+  constructor() {
+    Object.assign(this, commands);
+  }
+  multi() {
+    const queued: (() => Promise<unknown>)[] = [];
+    const tx = new Proxy(
+      {},
+      {
+        get: (_, name: string) =>
+          name === "exec"
+            ? async () => {
+                const out = [];
+                for (const run of queued) out.push(await run());
+                return out;
+              }
+            : (...args: unknown[]) => {
+                queued.push(() =>
+                  (commands as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[
+                    name
+                  ](...args),
+                );
+                return tx;
+              },
+      },
+    );
+    return tx;
+  }
+}

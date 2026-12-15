@@ -124,61 +124,107 @@ export function missingEntriesAsOps(local: SyncMaps, server: SyncMaps): SyncOp[]
 
 export type SendResult = "ok" | "locked" | "retry";
 
+// What a queue persists: its unconfirmed ops, and whether it is paused (see SyncQueue).
+export type QueueState = { ops: SyncOp[]; paused: boolean };
+
+// Keeps only the last op per entry, in the order those last ops were made. Ops on different
+// entries are independent, so the result leaves the record exactly as the full list would - and a
+// multi-op change (adding a manual game sets two maps) keeps all its parts, since each part is
+// the last op on its own entry.
+export function compactOps(ops: SyncOp[]): SyncOp[] {
+  const last = new Map<string, number>();
+  ops.forEach((o, i) => last.set(`${o.map}:${o.appid}`, i));
+  return ops.filter((o, i) => last.get(`${o.map}:${o.appid}`) === i);
+}
+
 // The device's outgoing ops, sent one request at a time in the order they were made, so two
 // quick changes to the same entry can't reach the server out of order. An op leaves the queue
 // only once the server has confirmed it. A pull replays opsSince(mark) on top of what the server
 // returned: everything still unconfirmed, plus anything confirmed after the pull's GET left - the
 // server may have read the record before that op landed.
+//
+// When the server refuses this browser (it isn't linked to the record), the queue pauses instead of
+// dropping its ops: they stay on this device and keep being replayed over every pull, so the
+// screen doesn't snap back to the server copy. Nothing is sent while paused. Once the browser is
+// linked, the owner decides whether the held changes go up (resume) or are dropped (clear).
 export class SyncQueue {
   private pending: SyncOp[];
   private acked: { seq: number; op: SyncOp }[] = [];
   private seq = 0;
   private inFlight = false;
   private generation = 0;
+  private isPaused: boolean;
 
   constructor(
     private send: (ops: SyncOp[]) => Promise<SendResult>,
-    private persist: (ops: SyncOp[]) => void,
+    private persist: (state: QueueState) => void,
     private onLocked: () => void,
-    initial: SyncOp[] = [],
+    initial: QueueState = { ops: [], paused: false },
   ) {
-    this.pending = [...initial];
+    this.pending = [...initial.ops];
+    this.isPaused = initial.paused;
   }
 
   get size() {
     return this.pending.length;
   }
+  get paused() {
+    return this.isPaused;
+  }
+
+  private save() {
+    this.persist({ ops: this.pending, paused: this.isPaused });
+  }
 
   enqueue(ops: SyncOp[]) {
     if (!ops.length) return;
     this.pending.push(...ops);
-    this.persist(this.pending);
+    // Held ops can pile up for a long time - keep one per entry. Not while a request is out: its
+    // batch is the head of the list and is removed by position when it's confirmed.
+    if (this.isPaused && !this.inFlight) this.pending = compactOps(this.pending);
+    this.save();
     void this.flush();
   }
 
   async flush() {
-    if (this.inFlight) return;
+    if (this.inFlight || this.isPaused) return;
     this.inFlight = true;
     try {
-      while (this.pending.length) {
+      while (this.pending.length && !this.isPaused) {
         const gen = this.generation;
         const batch = this.pending.slice(0, MAX_OPS_PER_REQUEST);
         const result = await this.send(batch).catch((): SendResult => "retry");
         if (gen !== this.generation) continue; // cleared while in flight - nothing to remove
         if (result === "retry") break;
         if (result === "locked") {
-          this.clear();
+          this.isPaused = true;
+          this.pending = compactOps(this.pending);
+          this.save();
           this.onLocked();
           break;
         }
         this.pending.splice(0, batch.length);
         for (const op of batch) this.acked.push({ seq: ++this.seq, op });
         if (this.acked.length > 2000) this.acked.splice(0, this.acked.length - 2000);
-        this.persist(this.pending);
+        this.save();
       }
     } finally {
       this.inFlight = false;
     }
+  }
+
+  // Stop sending (the server already said no) but keep everything.
+  pause() {
+    if (this.isPaused) return;
+    this.isPaused = true;
+    this.save();
+  }
+
+  resume() {
+    if (!this.isPaused) return;
+    this.isPaused = false;
+    this.save();
+    void this.flush();
   }
 
   // Call right before a pull's GET goes out.
@@ -190,9 +236,11 @@ export class SyncQueue {
     return [...this.acked.filter((a) => a.seq > mark).map((a) => a.op), ...this.pending];
   }
 
+  // Drops every unsent op and un-pauses.
   clear() {
     this.generation++;
     this.pending = [];
-    this.persist(this.pending);
+    this.isPaused = false;
+    this.save();
   }
 }

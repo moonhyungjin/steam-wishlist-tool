@@ -10,13 +10,19 @@ export function SyncPanel({
   steamId,
   link,
   onLink,
+  onSteamLogin,
+  heldChanges,
   onClose,
 }: {
   steamId: string;
   link: SyncLinkState;
   onLink: (code: string) => boolean;
+  onSteamLogin: () => Promise<string | null>;
+  heldChanges: number;
   onClose: () => void;
 }) {
+  const [starting, setStarting] = useState(false);
+  const [loginError, setLoginError] = useState("");
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState(false);
   const [input, setInput] = useState("");
@@ -39,11 +45,36 @@ export function SyncPanel({
           </p>
           {link === "locked" && (
             <p className="syncNotice warn">
-              이 기기는 이 기록에 연결되지 않아 변경 내용이 저장되지 않아요. 기록을 처음 만든 기기의
-              코드를 아래에 입력해 주세요.
+              이 기기는 이 기록에 연결되지 않아 변경 내용이 서버에 저장되지 않아요. 내 계정이라면
+              Steam으로 로그인하거나, 연결된 기기의 코드를 아래에 입력해 주세요.
             </p>
           )}
           {link === "linked" && <p className="syncNotice ok">이 기기가 이 기록에 연결돼 있어요.</p>}
+          <div className="syncRow">
+            <span className="syncLabel">Steam 로그인</span>
+            <button
+              type="button"
+              className={link === "locked" ? "pollBarBtn" : "pollBarBtnGhost"}
+              disabled={starting}
+              onClick={async () => {
+                setStarting(true);
+                setLoginError("");
+                const err = await onSteamLogin();
+                if (err) {
+                  setLoginError(err);
+                  setStarting(false);
+                }
+              }}
+            >
+              {starting ? "이동 중…" : "Steam으로 로그인해서 연결"}
+            </button>
+          </div>
+          <p className="myPollsEmpty">
+            비밀번호는 Steam 사이트에만 입력하고, 이 사이트는 로그인한 Steam ID만 전달받아요. 이
+            계정으로 로그인하면 이 브라우저가 연결되고, 로그인으로 확인되지 않은 다른 연결은
+            해제돼요.
+          </p>
+          {loginError && <p className="syncNotice warn">{loginError}</p>}
           <div className="syncRow">
             <span className="syncLabel">이 기기의 코드</span>
             <code className="syncCode">
@@ -94,6 +125,12 @@ export function SyncPanel({
               연결
             </button>
           </form>
+          {heldChanges > 0 || link === "locked" ? (
+            <p className="myPollsEmpty">
+              코드로 연결하면 연결 전에 이 브라우저에서 바꾼 내용은 버려지고, 연결된 기록을 보여
+              줘요.
+            </p>
+          ) : null}
           {error && <p className="syncNotice warn">{error}</p>}
         </>
       )}

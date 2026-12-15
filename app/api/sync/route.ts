@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHash } from "node:crypto";
 import { Redis } from "@upstash/redis";
 import {
   SYNC_MAPS,
@@ -9,6 +8,7 @@ import {
   type SyncMapName,
   type SyncMaps,
 } from "../../syncOps";
+import { TOKEN_RE, authorizeWrite, hashToken, linkState, syncKeyPrefix } from "../../syncAuth";
 
 // Cross-device sync for the data that can't be re-fetched from Steam - play status, like/dislike,
 // stars, achievement % and manually-added games. Wishlist/library game lists stay localStorage-only
@@ -28,27 +28,21 @@ function getRedis(): Redis | null {
 // per-entry HSET/HDEL - see app/syncOps.ts for why writes are ops instead of whole maps. Values are
 // opaque JSON strings on purpose, so nothing on the server re-encodes them (an empty array stays
 // an array). `sync2:{id}` marks that the record exists.
-const metaKey = (steamId: string) => `sync2:${steamId}`;
-const mapKey = (steamId: string, map: SyncMapName) => `sync2:${steamId}:${map}`;
+const metaKey = (steamId: string) => `${syncKeyPrefix()}sync2:${steamId}`;
+const mapKey = (steamId: string, map: SyncMapName) => `${syncKeyPrefix()}sync2:${steamId}:${map}`;
 // The whole-record JSON this route stored before per-entry ops. Read once, on the record's first
 // access, to seed the hashes, then left to expire.
-const legacyKey = (steamId: string) => `sync:${steamId}`;
+const legacyKey = (steamId: string) => `${syncKeyPrefix()}sync:${steamId}`;
 type LegacyData = Partial<Record<SyncMapName, Record<string, unknown>>> & {
   manualRemovedIds?: number[];
 };
 const LEGACY_TTL_SECONDS = 90 * 24 * 60 * 60;
 
 // Write protection without accounts: the first browser to save a record claims it with a random
-// secret token (only its SHA-256 is stored, under its own key so the data shape is untouched);
-// later writes must present the same token. Reads stay open - the synced data is play status and
-// ratings, nothing sensitive - but GET tells a caller whether it holds the claim. Another device
-// links by entering the first device's code. A record nobody has written to for this long can be
-// re-claimed, so a lost token (cleared browser data) never locks someone out forever.
-const TOKEN_RE = /^[0-9a-f]{64}$/;
-const STALE_TAKEOVER_MS = 90 * 24 * 60 * 60 * 1000;
-type SyncAuth = { hash: string; updatedAt: number };
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
-const authKey = (steamId: string) => `syncauth:${steamId}`;
+// secret token; later writes must come from an authorized token. Reads stay open - the synced data
+// is play status and ratings, nothing sensitive - but GET tells a caller whether it may write.
+// Another browser gets authorized by entering the first one's code, or by signing in through Steam
+// (app/api/auth/steam). See app/syncAuth.ts.
 
 // Seeds the hashes and sets the marker in one atomic step, or does nothing if the marker already
 // exists. Values arrive already JSON-encoded from JS and are written as-is - no cjson round-trip,
@@ -117,9 +111,7 @@ export async function GET(request: NextRequest) {
   const maps = exists ? await readMaps(client, steamId) : emptyMaps();
   // linked: true = this caller's token owns the record, false = someone else's does, null = not
   // claimed yet (the first write will claim it).
-  const token = request.headers.get("x-sync-token") ?? "";
-  const auth = await client.get<SyncAuth>(authKey(steamId));
-  const linked = !auth ? null : TOKEN_RE.test(token) && auth.hash === hashToken(token);
+  const linked = await linkState(client, steamId, request.headers.get("x-sync-token") ?? "");
   return NextResponse.json({ configured: true, linked, exists, ...maps });
 }
 
@@ -145,15 +137,7 @@ export async function POST(request: NextRequest) {
   const parsed = parseOps(body.ops);
   if (!parsed) return NextResponse.json({ error: "잘못된 동기화 요청이에요." }, { status: 400 });
   const { ops, dropped } = parsed;
-  const hash = hashToken(token);
-  const now = Date.now();
-  let auth = await client.get<SyncAuth>(authKey(steamId));
-  if (!auth) {
-    // nx: if two first writes race, only one claims; the loser falls through to the check below.
-    const claimed = await client.set(authKey(steamId), { hash, updatedAt: now }, { nx: true });
-    if (!claimed) auth = await client.get<SyncAuth>(authKey(steamId));
-  }
-  if (auth && auth.hash !== hash && now - auth.updatedAt < STALE_TAKEOVER_MS)
+  if (!(await authorizeWrite(client, steamId, hashToken(token), Date.now())))
     return NextResponse.json(
       { error: "다른 기기가 이 기록을 사용 중이에요.", locked: true },
       { status: 403 },
@@ -167,7 +151,6 @@ export async function POST(request: NextRequest) {
       tx.hset(mapKey(steamId, o.map), { [String(o.appid)]: JSON.stringify(o.value) });
     else tx.hdel(mapKey(steamId, o.map), String(o.appid));
   }
-  tx.set(authKey(steamId), { hash, updatedAt: now });
   await tx.exec();
   return NextResponse.json({ ok: true, linked: true, dropped });
 }

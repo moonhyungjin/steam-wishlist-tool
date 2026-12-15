@@ -1,0 +1,248 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { store } from "./redisMock";
+
+vi.mock("@upstash/redis", () => import("./redisMock"));
+process.env.UPSTASH_REDIS_REST_URL = "http://fake";
+process.env.UPSTASH_REDIS_REST_TOKEN = "fake";
+
+const { verifyAssertion, loginUrl, STEAM_OPENID } = await import("../app/steamOpenId");
+const { POST: start } = await import("../app/api/auth/steam/start/route");
+const { GET: callback } = await import("../app/api/auth/steam/callback/route");
+const { GET: syncGet, POST: syncPost } = await import("../app/api/sync/route");
+
+const ORIGIN = "http://localhost:3000";
+const ID = "76561198000000000";
+const OTHER_ID = "76561198000000001";
+const A = "a".repeat(64);
+const B = "b".repeat(64);
+const NONCE = "1".repeat(64);
+const SIGNED = "signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle";
+
+// What Steam appends to return_to after a successful sign-in.
+function assertion(overrides: Record<string, string> = {}, steamId = ID, nonce = NONCE) {
+  const claimed = `https://steamcommunity.com/openid/id/${steamId}`;
+  const p = new URLSearchParams({
+    n: nonce,
+    "openid.ns": "http://specs.openid.net/auth/2.0",
+    "openid.mode": "id_res",
+    "openid.op_endpoint": STEAM_OPENID,
+    "openid.claimed_id": claimed,
+    "openid.identity": claimed,
+    "openid.return_to": `${ORIGIN}/api/auth/steam/callback?n=${nonce}`,
+    "openid.response_nonce": "2026-12-15T00:00:00Zabc",
+    "openid.assoc_handle": "1234567890",
+    "openid.signed": SIGNED,
+    "openid.sig": "c2ln",
+  });
+  for (const [k, v] of Object.entries(overrides)) p.set(k, v);
+  return p;
+}
+const steamSays = (text: string, status = 200) =>
+  vi.fn(async () => new Response(text, { status })) as unknown as typeof fetch;
+const VALID = "ns:http://specs.openid.net/auth/2.0\nis_valid:true\n";
+
+describe("verifyAssertion", () => {
+  const expected = { origin: ORIGIN, nonce: NONCE };
+
+  it("accepts a well-formed assertion that Steam confirms, and asks Steam with every openid field", async () => {
+    const f = steamSays(VALID);
+    expect(await verifyAssertion(assertion(), expected, f)).toEqual({ ok: true, steamId: ID });
+    const [url, init] = (f as unknown as { mock: { calls: [string, RequestInit][] } }).mock
+      .calls[0];
+    expect(url).toBe(STEAM_OPENID);
+    const body = new URLSearchParams(init.body as string);
+    expect(body.get("openid.mode")).toBe("check_authentication");
+    expect(body.get("openid.sig")).toBe("c2ln");
+    expect(body.has("n")).toBe(false);
+    expect(init.redirect).toBe("error");
+  });
+
+  it("rejects when Steam doesn't confirm, or answers ambiguously", async () => {
+    for (const text of ["is_valid:false\n", "", "x is_valid:true", "<html>is_valid:true</html>"])
+      expect((await verifyAssertion(assertion(), expected, steamSays(text))).ok).toBe(false);
+    expect((await verifyAssertion(assertion(), expected, steamSays(VALID, 500))).ok).toBe(false);
+    const unreachable = vi.fn(async () => {
+      throw new Error("timeout");
+    }) as unknown as typeof fetch;
+    expect((await verifyAssertion(assertion(), expected, unreachable)).ok).toBe(false);
+  });
+
+  it.each([
+    ["another provider", { "openid.op_endpoint": "https://evil.example/openid/login" }],
+    ["not a positive assertion", { "openid.mode": "cancel" }],
+    [
+      "return_to on another origin",
+      { "openid.return_to": `https://evil.example/api/auth/steam/callback?n=${NONCE}` },
+    ],
+    ["return_to on another path", { "openid.return_to": `${ORIGIN}/elsewhere?n=${NONCE}` }],
+    [
+      "return_to with another nonce",
+      { "openid.return_to": `${ORIGIN}/api/auth/steam/callback?n=${"2".repeat(64)}` },
+    ],
+    [
+      "return_to with extra params",
+      { "openid.return_to": `${ORIGIN}/api/auth/steam/callback?n=${NONCE}&x=1` },
+    ],
+    [
+      "a claimed_id that isn't a Steam id",
+      { "openid.claimed_id": "https://evil.example/id/76561198000000000" },
+    ],
+    [
+      "identity different from claimed_id",
+      { "openid.identity": `https://steamcommunity.com/openid/id/${OTHER_ID}` },
+    ],
+    [
+      "return_to not covered by the signature",
+      { "openid.signed": "op_endpoint,claimed_id,identity,response_nonce,assoc_handle" },
+    ],
+  ])("rejects %s without asking Steam", async (_, overrides) => {
+    const f = steamSays(VALID);
+    expect((await verifyAssertion(assertion(overrides), expected, f)).ok).toBe(false);
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("builds a sign-in URL that returns to this origin's callback with the nonce", () => {
+    const u = new URL(loginUrl(ORIGIN, NONCE));
+    expect(u.origin + u.pathname).toBe(STEAM_OPENID);
+    expect(u.searchParams.get("openid.return_to")).toBe(
+      `${ORIGIN}/api/auth/steam/callback?n=${NONCE}`,
+    );
+    expect(u.searchParams.get("openid.realm")).toBe(`${ORIGIN}/`);
+  });
+});
+
+describe("/api/auth/steam start + callback", () => {
+  const realFetch = globalThis.fetch;
+  beforeEach(() => {
+    store.clear();
+    globalThis.fetch = realFetch;
+  });
+
+  const startReq = (token: string | null, steamId = ID, headers: Record<string, string> = {}) =>
+    start(
+      new NextRequest(`${ORIGIN}/api/auth/steam/start`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: ORIGIN,
+          "sec-fetch-site": "same-origin",
+          ...(token ? { "x-sync-token": token } : {}),
+          ...headers,
+        },
+        body: JSON.stringify({ steamId }),
+      }),
+    );
+  async function begin(token = A, steamId = ID) {
+    const res = await startReq(token, steamId);
+    expect(res.status).toBe(200);
+    const url = new URL((await res.json()).url);
+    const nonce = new URL(url.searchParams.get("openid.return_to")!).searchParams.get("n")!;
+    expect(res.headers.get("set-cookie")).toMatch(
+      new RegExp(`steam_link_nonce=${nonce}.*HttpOnly`, "i"),
+    );
+    return nonce;
+  }
+  const finish = (nonce: string, params: URLSearchParams, cookie = nonce) =>
+    callback(
+      new NextRequest(`${ORIGIN}/api/auth/steam/callback?${params}`, {
+        headers: { cookie: `steam_link_nonce=${cookie}` },
+      }),
+    );
+  const resultOf = (res: Response) =>
+    new URL(res.headers.get("location")!).searchParams.get("steamLink");
+  const linked = async (token: string) =>
+    (
+      await (
+        await syncGet(
+          new NextRequest(`${ORIGIN}/api/sync?steamid=${ID}`, {
+            headers: { "x-sync-token": token },
+          }),
+        )
+      ).json()
+    ).linked;
+  const write = (token: string) =>
+    syncPost(
+      new NextRequest(`${ORIGIN}/api/sync`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-sync-token": token },
+        body: JSON.stringify({
+          steamId: ID,
+          ops: [{ map: "statusMap", appid: 1, op: "set", value: "playing" }],
+        }),
+      }),
+    );
+
+  it("a confirmed sign-in authorizes the browser's token and drops the stray owner", async () => {
+    expect((await write(B)).status).toBe(200); // a stray browser claimed the record first
+    expect((await write(A)).status).toBe(403);
+    const nonce = await begin(A);
+    globalThis.fetch = steamSays(VALID);
+    const res = await finish(nonce, assertion({}, ID, nonce));
+    expect(res.status).toBe(303);
+    expect(resultOf(res)).toBe("ok");
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/");
+    expect(res.headers.get("set-cookie")).toMatch(/steam_link_nonce=;/);
+    expect(await linked(A)).toBe(true);
+    expect((await write(A)).status).toBe(200);
+    expect((await write(B)).status).toBe(403);
+  });
+
+  it("signing in as another account links nothing", async () => {
+    const nonce = await begin(A);
+    globalThis.fetch = steamSays(VALID);
+    expect(resultOf(await finish(nonce, assertion({}, OTHER_ID, nonce)))).toBe("mismatch");
+    expect(await linked(A)).toBeNull();
+  });
+
+  it("an assertion Steam doesn't confirm links nothing", async () => {
+    const nonce = await begin(A);
+    globalThis.fetch = steamSays("is_valid:false\n");
+    expect(resultOf(await finish(nonce, assertion({}, ID, nonce)))).toBe("fail");
+    expect(await linked(A)).toBeNull();
+  });
+
+  it("is single use: replaying the same assertion does nothing the second time", async () => {
+    const nonce = await begin(A);
+    globalThis.fetch = steamSays(VALID);
+    expect(resultOf(await finish(nonce, assertion({}, ID, nonce)))).toBe("ok");
+    expect(resultOf(await finish(nonce, assertion({}, ID, nonce)))).toBe("expired");
+  });
+
+  it("only finishes in the browser that started it (nonce cookie must match)", async () => {
+    const nonce = await begin(A);
+    globalThis.fetch = steamSays(VALID);
+    expect(resultOf(await finish(nonce, assertion({}, ID, nonce), "f".repeat(64)))).toBe("expired");
+    expect(await linked(A)).toBeNull();
+  });
+
+  it("a failed attempt still burns the nonce", async () => {
+    const nonce = await begin(A);
+    globalThis.fetch = steamSays("is_valid:false\n");
+    await finish(nonce, assertion({}, ID, nonce));
+    globalThis.fetch = steamSays(VALID);
+    expect(resultOf(await finish(nonce, assertion({}, ID, nonce)))).toBe("expired");
+  });
+
+  it("start refuses a missing token, a bad id, a cross-site caller, and an unknown origin", async () => {
+    expect((await startReq(null)).status).toBe(401);
+    expect((await startReq(A, "123")).status).toBe(400);
+    expect((await startReq(A, ID, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await startReq(A, ID, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    const forged = await start(
+      new NextRequest("https://evil.example/api/auth/steam/start", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-sync-token": A },
+        body: JSON.stringify({ steamId: ID }),
+      }),
+    );
+    expect(forged.status).toBe(400);
+  });
+
+  it("start is rate limited per IP", async () => {
+    let last = 0;
+    for (let i = 0; i < 21; i++)
+      last = (await startReq(A, ID, { "x-forwarded-for": "9.9.9.9" })).status;
+    expect(last).toBe(429);
+  });
+});

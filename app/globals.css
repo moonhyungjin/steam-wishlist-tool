@@ -2503,6 +2503,50 @@ a.pollBarBtn {
   background: rgba(47, 158, 107, 0.14);
   color: #5fcf9e;
 }
+/* Library tab: sync state that needs the user's attention, above the list. */
+.syncBanner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  margin: var(--space-md) 0 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.syncBanner.warn {
+  background: rgba(224, 166, 58, 0.1);
+  border-color: rgba(224, 166, 58, 0.35);
+  color: #e6b85c;
+}
+.syncBanner.ok {
+  background: rgba(47, 158, 107, 0.1);
+  border-color: rgba(47, 158, 107, 0.35);
+  color: #5fcf9e;
+}
+.syncBannerText {
+  flex: 1 1 260px;
+  min-width: 0;
+  line-height: 1.5;
+}
+.syncBannerError {
+  color: #f87171;
+}
+.syncBannerActions {
+  display: flex;
+  flex: none;
+  gap: var(--space-xs);
+}
+@media (max-width: 640px) {
+  .syncBannerActions {
+    flex: 1 1 100%;
+  }
+  .syncBannerActions > button {
+    flex: 1;
+  }
+}
 .moreActionsTag.warn {
   color: #e6b85c;
 }
