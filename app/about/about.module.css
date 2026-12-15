@@ -102,11 +102,6 @@
   border-color: var(--accent);
   color: var(--accent);
 }
-.ctaPrimary:focus-visible,
-.ctaSecondary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 .heroGrid {
   display: grid;
@@ -295,12 +290,4 @@
   line-height: 1.6;
   color: var(--muted);
   max-width: 680px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ctaPrimary,
-  .ctaSecondary,
-  .footerLinks a {
-    transition: none;
-  }
 }
