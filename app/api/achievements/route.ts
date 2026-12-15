@@ -56,8 +56,11 @@ export async function GET(request: NextRequest) {
             blocked = true;
             return;
           }
-          // Most non-ok responses here just mean "this game has no achievements/stats" -
-          // that's the common case (most games have none), not an actual error.
+          // A 4xx here means "this game has no achievements/stats" - the common case (most games
+          // have none), a permanent fact worth recording. A 5xx is Steam having trouble: leave the
+          // game out, so the client keeps it unchecked (or keeps the % it already has) and asks
+          // again later instead of storing "no achievements" for good.
+          if (response.status >= 500) return;
           if (!response.ok) {
             achievements[String(appid)] = null;
             return;
@@ -76,7 +79,7 @@ export async function GET(request: NextRequest) {
             percent: Math.round((achieved / total) * 100),
           };
         } catch {
-          achievements[String(appid)] = null;
+          // Timeout or network error - same as a 5xx: unknown, not "none". Left out.
         }
       }),
     );
