@@ -22,18 +22,11 @@ import {
   computeRecommendFit,
 } from "./gameLogic";
 import {
-  STATUS_STORAGE_KEY,
-  RATING_STORAGE_KEY,
   STAR_VALUES,
-  STAR_STORAGE_KEY,
-  ACHIEVEMENT_STORAGE_KEY,
   ACHIEVEMENT_REFRESH_RECENT_COUNT,
   WISHLIST_CACHE_KEY,
   LIBRARY_CACHE_KEY,
   STEAM_ID_STORAGE_KEY,
-  MANUAL_PLATFORM_STORAGE_KEY,
-  MANUAL_GAMES_STORAGE_KEY,
-  MANUAL_PLAYTIME_STORAGE_KEY,
   COUNTRY_STORAGE_KEY,
   CACHE_VERSION,
   ROW_HEIGHT,
@@ -79,19 +72,13 @@ export default function Wishlist() {
     discardHeldChanges,
     startSteamLogin,
     manualPlatform,
-    setManualPlatform,
     manualGames,
-    setManualGames,
     manualPlaytime,
-    setManualPlaytime,
     statusMap,
-    setStatusMap,
     ratingMap,
-    setRatingMap,
     starMap,
-    setStarMap,
     achievementMap,
-    setAchievementMap,
+    hydrateFromStorage,
     setManualPlaytimeHours,
     setGameStatus,
     setGameRating,
@@ -103,8 +90,6 @@ export default function Wishlist() {
     updateAchievements,
     activeSyncIdRef,
   } = useSyncedData(steamId);
-  // Everything tied to the previous account besides the synced maps - passed to
-  // resetPerAccountStateIfIdChanged so the old avatar/name doesn't linger while the new profile loads.
   // How the "Steam으로 로그인" round trip that brought the user back here went (see app/steamLink.ts).
   const [steamLinkResult, setSteamLinkResult] = useState<SteamLinkResult | null>(null);
   function steamLogin() {
@@ -112,6 +97,8 @@ export default function Wishlist() {
     rememberSteamLinkReturn(id, view);
     return startSteamLogin(id);
   }
+  // Everything tied to the previous account besides the synced maps - passed to
+  // resetPerAccountStateIfIdChanged so the old avatar/name doesn't linger while the new profile loads.
   function clearProfileForAccountChange() {
     setProfile(null);
     setProfileError("");
@@ -275,7 +262,6 @@ export default function Wishlist() {
     excludeComingSoon,
     excludeNotLowest,
     koreanFilter,
-    excludeAdult,
     excludeDemo,
     excludeFree,
     isMobile,
@@ -471,7 +457,6 @@ export default function Wishlist() {
         const k = g?.koreanSupported ? "supported" : "unsupported";
         if (koreanFilter !== k) return false;
       }
-      if (view === "library" && excludeAdult && g?.adultContent) return false;
       if (view === "library" && excludeDemo && g?.isDemo) return false;
       if (view === "library" && excludeFree && g?.isFree) return false;
       if (genreFilter.length && !genreFilter.some((id) => (g?.genreIds ?? []).includes(id)))
@@ -509,7 +494,6 @@ export default function Wishlist() {
     excludeComingSoon,
     excludeNotLowest,
     koreanFilter,
-    excludeAdult,
     excludeDemo,
     excludeFree,
     genreFilter,
@@ -539,8 +523,7 @@ export default function Wishlist() {
         excludeComingSoon ||
         excludeNotLowest ||
         koreanFilter !== null
-      : excludeAdult ||
-        excludeDemo ||
+      : excludeDemo ||
         excludeFree ||
         statusFilter.length > 0 ||
         ratingFilter.length > 0 ||
@@ -597,34 +580,14 @@ export default function Wishlist() {
         setLibProgress({ done: lib.items.length, total: lib.items.length });
         if (lib.games) setLibGames(lib.games);
       }
-      const manualPlatformSaved = JSON.parse(
-        localStorage.getItem(MANUAL_PLATFORM_STORAGE_KEY) ?? "null",
-      );
-      if (manualPlatformSaved && typeof manualPlatformSaved === "object")
-        setManualPlatform(manualPlatformSaved);
-      const manualGamesSaved = JSON.parse(localStorage.getItem(MANUAL_GAMES_STORAGE_KEY) ?? "null");
-      if (manualGamesSaved && typeof manualGamesSaved === "object")
-        setManualGames(manualGamesSaved);
-      const manualPlaytimeSaved = JSON.parse(
-        localStorage.getItem(MANUAL_PLAYTIME_STORAGE_KEY) ?? "null",
-      );
-      if (manualPlaytimeSaved && typeof manualPlaytimeSaved === "object")
-        setManualPlaytime(manualPlaytimeSaved);
-      const status = JSON.parse(localStorage.getItem(STATUS_STORAGE_KEY) ?? "null");
-      if (status && typeof status === "object") setStatusMap(status);
-      const rating = JSON.parse(localStorage.getItem(RATING_STORAGE_KEY) ?? "null");
-      if (rating && typeof rating === "object") setRatingMap(rating);
-      const stars = JSON.parse(localStorage.getItem(STAR_STORAGE_KEY) ?? "null");
-      if (stars && typeof stars === "object") setStarMap(stars);
-      const achievements = JSON.parse(localStorage.getItem(ACHIEVEMENT_STORAGE_KEY) ?? "null");
-      if (achievements && typeof achievements === "object") setAchievementMap(achievements);
+      hydrateFromStorage();
       // Item/game caches are already restored above; only the profile still needs a fresh fetch to
       // show the profile card again. Falls back to the server's own STEAM_API_KEY env var, no
       // client key involved.
       const restoredId = linkReturn?.steamId || savedId || wl?.steamId || lib?.steamId;
       if (linkReturn?.steamId) setSteamId(linkReturn.steamId);
       // Has a remembered account, but the item cache for whichever view is currently showing
-      // (always "wishlist" at a true first mount) wasn't restored above - without an explicit
+      // ("wishlist" at a first mount, unless returning from a Steam sign-in started on the library tab) wasn't restored above - without an explicit
       // reload, this account would just look empty instead of actually loading their data.
       if (restoredId && !(startView === "wishlist" ? wlCacheValid : libCacheValid)) {
         setNeedsAutoLoad(true);
@@ -890,7 +853,6 @@ export default function Wishlist() {
         ratingFilter,
         starFilter,
         platformFilter,
-        excludeAdult,
         excludeDemo,
         excludeFree,
         statusMap,

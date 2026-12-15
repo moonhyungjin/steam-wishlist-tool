@@ -39,14 +39,9 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
   // the user has to start over on whichever tab's poll they actually want, rather than stale
   // selections from one tab's poll silently carrying over if they switch back.
   useEffect(() => {
-    if (pollKind === "buy" && view !== "wishlist") {
+    if ((pollKind === "buy" && view !== "wishlist") || (pollKind === "play" && view !== "library"))
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setPollKind(null);
-      resetPollState();
-    } else if (pollKind === "play" && view !== "library") {
-      setPollKind(null);
-      resetPollState();
-    }
+      closePollMode();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
   function togglePollSelect(appid: number) {
@@ -86,7 +81,6 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
     }
   }
   return {
-    pollKind,
     pollSelected,
     pollShowSelectedOnly,
     setPollShowSelectedOnly,
@@ -94,7 +88,6 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
     pollError,
     pollLink,
     pollActiveForView,
-    resetPollState,
     togglePollMode,
     closePollMode,
     togglePollSelect,

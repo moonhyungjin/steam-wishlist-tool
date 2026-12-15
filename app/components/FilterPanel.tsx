@@ -234,14 +234,6 @@ export function FilterPanel({
             onToggle={() => toggleGroup("libraryFilter")}
             activeCount={(excludeDemo ? 1 : 0) + (excludeFree ? 1 : 0)}
           >
-            {/* <label className="sortCheck">
-            <input
-              type="checkbox"
-              checked={excludeAdult}
-              onChange={() => setExcludeAdult((v) => !v)}
-            />
-            선정적 콘텐츠 제외
-          </label> */}
             <label className="sortCheck">
               <input
                 type="checkbox"

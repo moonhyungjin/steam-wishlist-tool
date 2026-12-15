@@ -37,7 +37,7 @@ export function StatusGlyph({ status }: { status: PlayStatus }) {
     </svg>
   );
 }
-export function NoImageGlyph() {
+function NoImageGlyph() {
   return (
     <svg
       className="noImageIcon"

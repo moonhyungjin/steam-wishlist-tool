@@ -177,7 +177,6 @@ export function prioritizeAchievementOrder(
     ratingFilter: (Rating | "none")[];
     starFilter: (StarRating | "none")[];
     platformFilter: ("steam" | ManualPlatform)[];
-    excludeAdult: boolean;
     excludeDemo: boolean;
     excludeFree: boolean;
     statusMap: Record<number, PlayStatus>;
@@ -190,7 +189,6 @@ export function prioritizeAchievementOrder(
   function matches(item: Item): boolean {
     const g = loaded[item.appid];
     if (q && !(g?.name ?? "").toLowerCase().includes(q)) return false;
-    if (filters.excludeAdult && g?.adultContent) return false;
     if (filters.excludeDemo && g?.isDemo) return false;
     if (filters.excludeFree && g?.isFree) return false;
     if (

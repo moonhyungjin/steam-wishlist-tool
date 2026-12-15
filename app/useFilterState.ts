@@ -10,8 +10,7 @@ export function useFilterState() {
     setSortKey((prev) => (prev === key ? null : key));
   }
   const [nameQuery, setNameQuery] = useState("");
-  // 0 = no filter; otherwise the minimum discount percent to show (any/25/50/75), same tiers
-  // Steam's own store sidebar uses.
+  // 0 = no filter; otherwise the minimum discount percent to show (1 = any discount, 50, 75).
   const [minDiscount, setMinDiscount] = useState(0);
   function selectMinDiscount(v: number) {
     setMinDiscount((prev) => (prev === v ? 0 : v));
@@ -27,7 +26,6 @@ export function useFilterState() {
   function selectKoreanFilter(v: "supported" | "unsupported") {
     setKoreanFilter((prev) => (prev === v ? null : v));
   }
-  const [excludeAdult, setExcludeAdult] = useState(false);
   const [excludeDemo, setExcludeDemo] = useState(false);
   const [excludeFree, setExcludeFree] = useState(false);
   // Only 할인/정렬/제외/장르 start open - the rest (한국어/플랫폼/진행 상태/별점/추천) default collapsed
@@ -95,7 +93,6 @@ export function useFilterState() {
     nameQuery,
     setNameQuery,
     minDiscount,
-    setMinDiscount,
     excludeEarlyAccess,
     setExcludeEarlyAccess,
     excludeComingSoon,
@@ -103,29 +100,19 @@ export function useFilterState() {
     excludeNotLowest,
     setExcludeNotLowest,
     koreanFilter,
-    setKoreanFilter,
-    excludeAdult,
-    setExcludeAdult,
     excludeDemo,
     setExcludeDemo,
     excludeFree,
     setExcludeFree,
     collapsedGroups,
-    setCollapsedGroups,
     isMobile,
-    setIsMobile,
     mobileFiltersOpen,
     setMobileFiltersOpen,
     genreFilter,
-    setGenreFilter,
     statusFilter,
-    setStatusFilter,
     ratingFilter,
-    setRatingFilter,
     starFilter,
-    setStarFilter,
     platformFilter,
-    setPlatformFilter,
     selectSortKey,
     selectMinDiscount,
     selectKoreanFilter,
