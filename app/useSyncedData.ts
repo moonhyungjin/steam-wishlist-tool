@@ -110,6 +110,18 @@ export function useSyncedData(steamId: string) {
   function currentMaps(): SyncMaps {
     return Object.fromEntries(SYNC_MAPS.map((m) => [m, slots[m][0].current])) as SyncMaps;
   }
+  // One-time restore of every map from localStorage, on mount (before the first pull).
+  function hydrateFromStorage() {
+    for (const map of SYNC_MAPS) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS[map]) ?? "null");
+        if (saved && typeof saved === "object") {
+          slots[map][0].current = saved;
+          slots[map][1](saved);
+        }
+      } catch {}
+    }
+  }
   function commit(map: SyncMapName, next: Record<number, unknown>) {
     slots[map][0].current = next;
     slots[map][1](next);
@@ -404,19 +416,13 @@ export function useSyncedData(steamId: string) {
     discardHeldChanges,
     startSteamLogin,
     manualPlatform,
-    setManualPlatform,
     manualGames,
-    setManualGames,
     manualPlaytime,
-    setManualPlaytime,
     statusMap,
-    setStatusMap,
     ratingMap,
-    setRatingMap,
     starMap,
-    setStarMap,
     achievementMap,
-    setAchievementMap,
+    hydrateFromStorage,
     setManualPlaytimeHours,
     setGameStatus,
     setGameRating,
