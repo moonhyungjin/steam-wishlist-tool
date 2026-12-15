@@ -5,6 +5,15 @@
   --text: #edf2f7;
   --muted: #91a0b4;
   --accent: #66c0f4;
+  /* Darker accent for filled buttons (white text on it), and the input/field background. */
+  --accent-strong: #1b6d9b;
+  --field-bg: #0c1420;
+  /* Status colours: done / like / ok (good), drop / dislike / error (bad); amber marks a pick,
+     a leader or a caution. */
+  --good: #6bd68a;
+  --bad: #ef7a86;
+  --amber: #e8b93f;
+  --gold: #f5d06e;
   /* Spacing scale - prefer these over picking a new px value by eye when adding margin/gap/padding
      to a new UI block, so spacing stays consistent instead of drifting per-component. Existing
      hardcoded values aren't being mass-migrated (too much churn for too little gain), but anything
@@ -215,16 +224,13 @@ body {
   cursor: pointer;
 }
 .tabBtn.active {
-  background: #1b6d9b;
+  background: var(--accent-strong);
   border-color: var(--accent);
   color: white;
 }
 h1 {
   font-size: 36px;
   margin: 0 0 6px;
-}
-.sub {
-  color: var(--muted);
 }
 .panel {
   background: rgba(24, 36, 51, 0.96);
@@ -279,7 +285,7 @@ h1 {
   padding: 0 4px;
   border-radius: 999px;
   background: var(--accent);
-  color: #0c1420;
+  color: var(--field-bg);
   font-size: 10px;
   font-weight: bold;
   line-height: 16px;
@@ -370,14 +376,14 @@ h1 {
 }
 input {
   flex: 1;
-  background: #0c1420;
+  background: var(--field-bg);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 13px;
 }
 button {
-  background: #1b6d9b;
+  background: var(--accent-strong);
   border: 1px solid var(--accent);
   color: white;
   border-radius: 9px;
@@ -441,7 +447,7 @@ button:disabled {
 .searchInput {
   flex: 1;
   max-width: 260px;
-  background: #0c1420;
+  background: var(--field-bg);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -453,29 +459,27 @@ button:disabled {
   min-height: 0;
   margin-top: 10px;
 }
-.gameList {
+/* Chromium 121+ ignores the ::-webkit-scrollbar rules once scrollbar-width is set, so the thumb
+   colour has to come from scrollbar-color too; the webkit rules remain for older Safari. */
+.gameList,
+.gameGrid,
+.manualResults {
   scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
-.gameList::-webkit-scrollbar {
+.gameList::-webkit-scrollbar,
+.gameGrid::-webkit-scrollbar,
+.manualResults::-webkit-scrollbar {
   width: 8px;
 }
-.gameList::-webkit-scrollbar-track {
+.gameList::-webkit-scrollbar-track,
+.gameGrid::-webkit-scrollbar-track,
+.manualResults::-webkit-scrollbar-track {
   background: transparent;
 }
-.gameList::-webkit-scrollbar-thumb {
-  background: var(--line);
-  border-radius: 99px;
-}
-.gameGrid {
-  scrollbar-width: thin;
-}
-.gameGrid::-webkit-scrollbar {
-  width: 8px;
-}
-.gameGrid::-webkit-scrollbar-track {
-  background: transparent;
-}
-.gameGrid::-webkit-scrollbar-thumb {
+.gameList::-webkit-scrollbar-thumb,
+.gameGrid::-webkit-scrollbar-thumb,
+.manualResults::-webkit-scrollbar-thumb {
   background: var(--line);
   border-radius: 99px;
 }
@@ -505,7 +509,7 @@ button:disabled {
   border-left: 1px solid var(--line);
 }
 .layoutToggleBtn.active {
-  background: #1b6d9b;
+  background: var(--accent-strong);
   color: white;
 }
 .refreshBtn {
@@ -591,10 +595,6 @@ button:disabled {
   align-items: center;
   gap: 3px;
 }
-.cardBadgesRight {
-  left: auto;
-  right: 4px;
-}
 .cardBadgesBottomRight {
   top: auto;
   left: auto;
@@ -610,13 +610,13 @@ button:disabled {
   backdrop-filter: blur(2px);
 }
 .cardBadge.good {
-  color: #6bd68a;
+  color: var(--good);
 }
 .cardBadge.mid {
-  color: #f5d06e;
+  color: var(--gold);
 }
 .cardBadge.bad {
-  color: #ef7a86;
+  color: var(--bad);
 }
 .cardBadge.status {
   background: rgba(27, 109, 155, 0.85);
@@ -626,7 +626,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  color: #f5d06e;
+  color: var(--gold);
 }
 .cardBadge.manual {
   display: inline-flex;
@@ -857,18 +857,18 @@ button:disabled {
   }
 }
 .divergeBar.bad {
-  background: #ef7a86;
+  background: var(--bad);
   border-radius: 4px 0 0 4px;
 }
 .divergeBar.good {
-  background: #6bd68a;
+  background: var(--good);
   border-radius: 0 4px 4px 0;
 }
 .genreLevelBadge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: #0c1420;
+  background: var(--field-bg);
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 3px 10px;
@@ -963,11 +963,11 @@ button:disabled {
   margin-bottom: 6px;
 }
 .chartValue.good {
-  color: #6bd68a;
+  color: var(--good);
   font-weight: bold;
 }
 .chartValue.bad {
-  color: #ef7a86;
+  color: var(--bad);
   font-weight: bold;
 }
 .game {
@@ -1072,7 +1072,7 @@ button:disabled {
   background: none;
   border: none;
   padding: 0;
-  color: #f5d06e;
+  color: var(--gold);
   font-size: 12px;
   cursor: pointer;
 }
@@ -1135,7 +1135,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: #0c1420;
+  background: var(--field-bg);
   border: 1px solid var(--line);
   color: var(--text);
   font-size: 11px;
@@ -1170,7 +1170,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #0c1420;
+  background: var(--field-bg);
   border: 1px solid var(--line);
   color: var(--muted);
   font-size: 12px;
@@ -1194,7 +1194,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: #0c1420;
+  background: var(--field-bg);
   border: 1px solid var(--line);
   line-height: 1;
   padding: 4px 8px;
@@ -1252,7 +1252,7 @@ button:disabled {
   top: 0;
   left: 0;
   overflow: hidden;
-  color: #f5d06e;
+  color: var(--gold);
 }
 .badges {
   display: flex;
@@ -1284,8 +1284,8 @@ button:disabled {
    gold tone as .chip.recommendTag, this app's existing "highlight" color. */
 .chip.lowestPriceChip {
   background: rgba(245, 208, 110, 0.16);
-  color: #f5d06e;
-  border: 1px solid #f5d06e;
+  color: var(--gold);
+  border: 1px solid var(--gold);
   padding: 0 7px 0 3px;
 }
 /* Marks the price chip when ITAD was actually checked and confirmed it has no Steam price
@@ -1309,15 +1309,15 @@ button:disabled {
 }
 .chip.good {
   background: rgba(107, 214, 138, 0.16);
-  color: #6bd68a;
+  color: var(--good);
 }
 .chip.mid {
   background: rgba(245, 208, 110, 0.16);
-  color: #f5d06e;
+  color: var(--gold);
 }
 .chip.bad {
   background: rgba(239, 122, 134, 0.16);
-  color: #ef7a86;
+  color: var(--bad);
 }
 .chip.pending {
   background: transparent;
@@ -1356,8 +1356,8 @@ button:disabled {
   flex: none;
   margin-left: auto;
   background: rgba(245, 208, 110, 0.16);
-  color: #f5d06e;
-  border: 1px solid #f5d06e;
+  color: var(--gold);
+  border: 1px solid var(--gold);
 }
 .chip.playtimeEdit input::-webkit-outer-spin-button,
 .chip.playtimeEdit input::-webkit-inner-spin-button {
@@ -1384,7 +1384,7 @@ button:disabled {
   cursor: pointer;
 }
 .manualRemoveBtn:hover {
-  color: #ef7a86;
+  color: var(--bad);
 }
 .manualSearchingNote {
   margin: 8px 0 0;
@@ -1393,7 +1393,7 @@ button:disabled {
 }
 .manualAddedNote {
   margin: 8px 0 0;
-  color: #6bd68a;
+  color: var(--good);
   font-size: 12px;
 }
 .manualAddRow {
@@ -1416,7 +1416,7 @@ button:disabled {
   -webkit-appearance: none;
   appearance: none;
   height: 34px;
-  background-color: #0c1420;
+  background-color: var(--field-bg);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%2391a0b4' stroke-width='1.5'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 12px center;
@@ -1435,17 +1435,6 @@ button:disabled {
   gap: 4px;
   max-height: 380px;
   overflow-y: auto;
-  scrollbar-width: thin;
-}
-.manualResults::-webkit-scrollbar {
-  width: 8px;
-}
-.manualResults::-webkit-scrollbar-track {
-  background: transparent;
-}
-.manualResults::-webkit-scrollbar-thumb {
-  background: var(--line);
-  border-radius: 99px;
 }
 .manualResultBtn {
   display: flex;
@@ -1651,7 +1640,7 @@ button:disabled {
     color: var(--muted);
   }
   .mobileFilterBtn.active {
-    background: #1b6d9b;
+    background: var(--accent-strong);
     border-color: var(--accent);
     color: white;
   }
@@ -1764,7 +1753,7 @@ button:disabled {
 }
 .pollBtn-primary {
   border: 1px solid var(--accent);
-  background: #1b6d9b;
+  background: var(--accent-strong);
   color: white;
   font-weight: 700;
 }
@@ -1881,7 +1870,7 @@ button:disabled {
   width: 20px;
   height: 20px;
   border-radius: 100px;
-  background: #e8b93f;
+  background: var(--amber);
   color: #241b03;
   box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
 }
@@ -1943,14 +1932,8 @@ button:disabled {
   border: 1px solid rgba(102, 192, 244, 0.5);
 }
 .pollCard.top .pollResultLabel {
-  color: #e8b93f;
+  color: var(--amber);
   border-color: rgba(232, 185, 63, 0.7);
-}
-.pollHint {
-  margin-top: 20px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted);
 }
 
 /* The base rules above were sized for mobile and never scaled back up - max-width stayed 480px
@@ -2001,7 +1984,7 @@ button:disabled {
 
 /* --- 투표 만들기 (poll creation entry point inside the wishlist view) --- */
 .refreshBtn.active {
-  background: #1b6d9b;
+  background: var(--accent-strong);
   border-color: var(--accent);
   color: white;
 }
@@ -2047,7 +2030,7 @@ button:disabled {
   text-align: left;
 }
 .moreActionsItem:hover {
-  background: #0c1420;
+  background: var(--field-bg);
   color: var(--accent);
 }
 a.moreActionsItem {
@@ -2098,10 +2081,10 @@ a.moreActionsItem {
    cover image's edge (it sits flush against the row/card boundary), since inset shadows paint
    just inside the border rather than only the border line itself. */
 .game.pollSelected {
-  border-color: #e8b93f;
+  border-color: var(--amber);
 }
 .card.pollSelected {
-  border-color: #e8b93f;
+  border-color: var(--amber);
 }
 .pollBar {
   display: flex;
@@ -2121,7 +2104,7 @@ a.moreActionsItem {
 }
 .pollBarError {
   font-size: 13px;
-  color: #f87171;
+  color: var(--bad);
 }
 .pollLinkInput {
   flex: 1;
@@ -2135,7 +2118,7 @@ a.moreActionsItem {
 }
 .pollBarBtn {
   padding: 6px 14px;
-  background: #1b6d9b;
+  background: var(--accent-strong);
   border: 1px solid var(--accent);
   border-radius: 6px;
   color: white;
@@ -2313,7 +2296,7 @@ a.pollBarBtn {
   cursor: pointer;
 }
 .chartRow.expandable:hover .chartLabel {
-  color: var(--accent, #4cb4f5);
+  color: var(--accent);
 }
 .chartLabel .fieldChevron {
   margin-left: 6px;
@@ -2451,7 +2434,7 @@ a.pollBarBtn {
   height: 9px;
   border-radius: 50%;
   background: #ef4444;
-  border: 2px solid var(--bg, #0e1621);
+  border: 2px solid var(--bg);
   box-sizing: content-box;
   pointer-events: none;
 }
@@ -2497,11 +2480,11 @@ a.pollBarBtn {
 }
 .syncNotice.warn {
   background: rgba(224, 166, 58, 0.14);
-  color: #e6b85c;
+  color: var(--amber);
 }
 .syncNotice.ok {
   background: rgba(47, 158, 107, 0.14);
-  color: #5fcf9e;
+  color: var(--good);
 }
 /* Library tab: sync state that needs the user's attention, above the list. */
 .syncBanner {
@@ -2519,12 +2502,12 @@ a.pollBarBtn {
 .syncBanner.warn {
   background: rgba(224, 166, 58, 0.1);
   border-color: rgba(224, 166, 58, 0.35);
-  color: #e6b85c;
+  color: var(--amber);
 }
 .syncBanner.ok {
   background: rgba(47, 158, 107, 0.1);
   border-color: rgba(47, 158, 107, 0.35);
-  color: #5fcf9e;
+  color: var(--good);
 }
 .syncBannerText {
   flex: 1 1 260px;
@@ -2532,7 +2515,7 @@ a.pollBarBtn {
   line-height: 1.5;
 }
 .syncBannerError {
-  color: #f87171;
+  color: var(--bad);
 }
 .syncBannerActions {
   display: flex;
@@ -2548,5 +2531,5 @@ a.pollBarBtn {
   }
 }
 .moreActionsTag.warn {
-  color: #e6b85c;
+  color: var(--amber);
 }
