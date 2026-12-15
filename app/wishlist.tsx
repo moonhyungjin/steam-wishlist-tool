@@ -62,6 +62,8 @@ import { GameRow } from "./components/GameRow";
 import { CardCell } from "./components/CardCell";
 import { CountryPanel } from "./components/CountryPanel";
 import { SyncPanel } from "./components/SyncPanel";
+import { SyncBanner } from "./components/SyncBanner";
+import { rememberSteamLinkReturn, takeSteamLinkReturn, type SteamLinkResult } from "./steamLink";
 import { MyPollsPanel } from "./components/MyPollsPanel";
 import { ManualAddPanel } from "./components/ManualAddPanel";
 import { enrichGames, enrichMetacritic, enrichLowestPrice, enrichAchievements } from "./enrich";
@@ -72,6 +74,10 @@ export default function Wishlist() {
   const {
     syncLink,
     linkSyncCode,
+    heldChanges,
+    applyHeldChanges,
+    discardHeldChanges,
+    startSteamLogin,
     manualPlatform,
     setManualPlatform,
     manualGames,
@@ -99,6 +105,13 @@ export default function Wishlist() {
   } = useSyncedData(steamId);
   // Everything tied to the previous account besides the synced maps - passed to
   // resetPerAccountStateIfIdChanged so the old avatar/name doesn't linger while the new profile loads.
+  // How the "Steam으로 로그인" round trip that brought the user back here went (see app/steamLink.ts).
+  const [steamLinkResult, setSteamLinkResult] = useState<SteamLinkResult | null>(null);
+  function steamLogin() {
+    const id = steamId.trim();
+    rememberSteamLinkReturn(id, view);
+    return startSteamLogin(id);
+  }
   function clearProfileForAccountChange() {
     setProfile(null);
     setProfileError("");
@@ -549,6 +562,13 @@ export default function Wishlist() {
   /* eslint-disable react-hooks/set-state-in-effect */
   useLayoutEffect(() => {
     try {
+      // Back from Steam's sign-in page: reopen the account and tab it was started from.
+      const linkReturn = takeSteamLinkReturn();
+      if (linkReturn) {
+        setSteamLinkResult(linkReturn.result);
+        if (linkReturn.view) setView(linkReturn.view);
+      }
+      const startView = linkReturn?.view ?? view;
       const savedId = localStorage.getItem(STEAM_ID_STORAGE_KEY);
       if (savedId) setSteamId(savedId);
       const savedCountryRaw = localStorage.getItem(COUNTRY_STORAGE_KEY);
@@ -601,11 +621,12 @@ export default function Wishlist() {
       // Item/game caches are already restored above; only the profile still needs a fresh fetch to
       // show the profile card again. Falls back to the server's own STEAM_API_KEY env var, no
       // client key involved.
-      const restoredId = savedId || wl?.steamId || lib?.steamId;
+      const restoredId = linkReturn?.steamId || savedId || wl?.steamId || lib?.steamId;
+      if (linkReturn?.steamId) setSteamId(linkReturn.steamId);
       // Has a remembered account, but the item cache for whichever view is currently showing
       // (always "wishlist" at a true first mount) wasn't restored above - without an explicit
       // reload, this account would just look empty instead of actually loading their data.
-      if (restoredId && !(view === "wishlist" ? wlCacheValid : libCacheValid)) {
+      if (restoredId && !(startView === "wishlist" ? wlCacheValid : libCacheValid)) {
         setNeedsAutoLoad(true);
       }
       // Marks these seven maps as already belonging to this id, so if the very first explicit
@@ -980,6 +1001,8 @@ export default function Wishlist() {
             steamId={steamId.trim()}
             link={syncLink}
             onLink={linkSyncCode}
+            onSteamLogin={steamLogin}
+            heldChanges={heldChanges}
             onClose={() => setOpenPanel(null)}
           />
         )}
@@ -996,6 +1019,17 @@ export default function Wishlist() {
             pollSelected={pollSelected}
             pollShowSelectedOnly={pollShowSelectedOnly}
             setPollShowSelectedOnly={setPollShowSelectedOnly}
+          />
+        )}
+        {view === "library" && (
+          <SyncBanner
+            link={syncLink}
+            heldChanges={heldChanges}
+            result={steamLinkResult}
+            onDismissResult={() => setSteamLinkResult(null)}
+            onSteamLogin={steamLogin}
+            onApplyHeld={applyHeldChanges}
+            onDiscardHeld={discardHeldChanges}
           />
         )}
         <div className="listWrap" ref={listWrapRef}>

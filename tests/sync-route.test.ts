@@ -1,94 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-// In-memory stand-in for Upstash so the route's real claim/lock and per-entry merge logic runs.
-// Hashes live in the same map as Map<field, string>; hgetall JSON-parses values the way Upstash's
-// automatic deserialization does.
-const store = new Map<string, unknown>();
-const hash = (k: string) => {
-  if (!store.has(k)) store.set(k, new Map<string, string>());
-  return store.get(k) as Map<string, string>;
-};
-const parse = (v: string) => {
-  try {
-    return JSON.parse(v);
-  } catch {
-    return v;
-  }
-};
-const commands = {
-  async get(k: string) {
-    return store.has(k) ? store.get(k) : null;
-  },
-  async set(k: string, v: unknown, opts?: { nx?: boolean }) {
-    if (opts?.nx && store.has(k)) return null;
-    store.set(k, v);
-    return "OK";
-  },
-  async exists(k: string) {
-    return store.has(k) ? 1 : 0;
-  },
-  async expire() {
-    return 1;
-  },
-  async hset(k: string, kv: Record<string, string>) {
-    for (const [f, v] of Object.entries(kv)) hash(k).set(f, v);
-    return Object.keys(kv).length;
-  },
-  async hdel(k: string, ...fields: string[]) {
-    for (const f of fields) hash(k).delete(f);
-    return 1;
-  },
-  async hgetall(k: string) {
-    const h = store.get(k) as Map<string, string> | undefined;
-    return h?.size ? Object.fromEntries([...h].map(([f, v]) => [f, parse(v)])) : null;
-  },
-  // Stands in for the route's one Lua script (SEED_SCRIPT): skip if the marker exists, else write
-  // the (key, field, value) triples and set the marker - all at once, as Redis would.
-  async eval(_script: string, keys: string[], args: string[]) {
-    if (store.has(keys[0])) return 0;
-    for (let i = 1; i < args.length; i += 3) hash(args[i]).set(args[i + 1], args[i + 2]);
-    store.set(keys[0], parse(args[0]));
-    return 1;
-  },
-};
-vi.mock("@upstash/redis", () => ({
-  Redis: class {
-    constructor() {
-      Object.assign(this, commands);
-    }
-    multi() {
-      const queued: (() => Promise<unknown>)[] = [];
-      const tx = new Proxy(
-        {},
-        {
-          get: (_, name: string) =>
-            name === "exec"
-              ? async () => {
-                  const out = [];
-                  for (const run of queued) out.push(await run());
-                  return out;
-                }
-              : (...args: unknown[]) => {
-                  queued.push(() =>
-                    (commands as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[
-                      name
-                    ](...args),
-                  );
-                  return tx;
-                },
-        },
-      );
-      return tx;
-    }
-  },
-}));
+import { store } from "./redisMock";
+
+vi.mock("@upstash/redis", () => import("./redisMock"));
 process.env.UPSTASH_REDIS_REST_URL = "http://fake";
 process.env.UPSTASH_REDIS_REST_TOKEN = "fake";
 
 const { GET, POST } = await import("../app/api/sync/route");
+const { hashToken, linkVerified } = await import("../app/syncAuth");
 
 const ID = "76561198000000000";
+const { Redis } = await import("@upstash/redis");
+const client = () => new Redis({ url: "http://fake", token: "fake" });
 const A = "a".repeat(64);
 const B = "b".repeat(64);
 const setStatus = (appid: number, value: string) => ({
@@ -110,6 +34,14 @@ const get = (token?: string) =>
   );
 
 beforeEach(() => store.clear());
+
+const DAYS_91 = 91 * 24 * 60 * 60 * 1000;
+// Backdates a token's last write.
+const age = (token: string, ms: number) =>
+  (store.get(`syncauth2:${ID}`) as Map<string, number>).set(
+    `h:${hashToken(token)}`,
+    Date.now() - ms,
+  );
 
 describe("/api/sync write protection", () => {
   it("rejects a write with no (or a malformed) token", async () => {
@@ -144,10 +76,61 @@ describe("/api/sync write protection", () => {
 
   it("lets a new token take over a record untouched for 90+ days (lost-token recovery)", async () => {
     await post(A);
-    const auth = store.get(`syncauth:${ID}`) as { hash: string; updatedAt: number };
-    store.set(`syncauth:${ID}`, { ...auth, updatedAt: Date.now() - 91 * 24 * 60 * 60 * 1000 });
+    age(A, DAYS_91);
     expect((await post(B)).status).toBe(200);
     expect((await post(A)).status).toBe(403); // the old token is now the stranger
+  });
+
+  it("keeps reading a claim stored in the old single-token shape", async () => {
+    store.set(`syncauth:${ID}`, { hash: hashToken(A), updatedAt: Date.now() });
+    expect((await (await get(A)).json()).linked).toBe(true);
+    expect((await post(B)).status).toBe(403);
+    expect((await post(A)).status).toBe(200);
+    // the old key is never rewritten, so an instance still on the old code keeps working
+    expect(store.get(`syncauth:${ID}`)).toEqual({
+      hash: hashToken(A),
+      updatedAt: expect.any(Number),
+    });
+  });
+});
+
+describe("Steam-verified links", () => {
+  const C = "c".repeat(64);
+
+  it("authorizes the signed-in browser and drops the unverified stray that claimed first", async () => {
+    await post(A); // e.g. a browser that merely opened the page and wrote achievements
+    await linkVerified(client(), ID, hashToken(B), Date.now());
+    expect((await post(B)).status).toBe(200);
+    expect((await post(A)).status).toBe(403);
+    expect((await (await get(B)).json()).linked).toBe(true);
+    expect((await (await get(A)).json()).linked).toBe(false);
+  });
+
+  it("keeps other verified browsers, and a code-linked copy of a verified token keeps working", async () => {
+    await linkVerified(client(), ID, hashToken(A), Date.now());
+    await linkVerified(client(), ID, hashToken(B), Date.now());
+    expect((await post(A)).status).toBe(200);
+    expect((await post(B)).status).toBe(200);
+    expect((await post(C)).status).toBe(403);
+  });
+
+  it("claims an unclaimed record without creating its data", async () => {
+    await linkVerified(client(), ID, hashToken(A), Date.now());
+    expect((await (await get(A)).json()).exists).toBe(false); // the browser's first write still uploads everything
+  });
+
+  it("a verified owner's record can't be taken over, however long it sits unused", async () => {
+    await linkVerified(client(), ID, hashToken(A), Date.now());
+    age(A, DAYS_91);
+    expect((await post(B)).status).toBe(403);
+    expect((await post(A)).status).toBe(200);
+  });
+
+  it("concurrent links don't drop each other", async () => {
+    await post(A);
+    await Promise.all([B, C].map((t) => linkVerified(client(), ID, hashToken(t), Date.now())));
+    expect((await post(B)).status).toBe(200);
+    expect((await post(C)).status).toBe(200);
   });
 });
 
@@ -237,7 +220,10 @@ describe("/api/sync per-entry ops", () => {
     store.set(`sync:${ID}`, {
       statusMap: { 1: "completed", [-9]: "playing", 4: "planned", abc: "playing" },
       ratingMap: {},
-      manualGames: { [-9]: { appid: -9, name: "Gone", genres: [] }, [-8]: { appid: -8, genres: [] } },
+      manualGames: {
+        [-9]: { appid: -9, name: "Gone", genres: [] },
+        [-8]: { appid: -8, genres: [] },
+      },
       manualPlatform: { [-9]: "epic", [-8]: "stove" },
       manualRemovedIds: [-9],
     });

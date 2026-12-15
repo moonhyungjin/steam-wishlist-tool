@@ -1,0 +1,97 @@
+"use client";
+import { useState } from "react";
+import type { SyncLinkState } from "../useSyncedData";
+import { STEAM_LINK_MESSAGES, type SteamLinkResult } from "../steamLink";
+import { CloseButton } from "./CloseButton";
+
+// The library tab's one line about sync, above the list - only when there's something to say:
+// - how the Steam sign-in that just finished went;
+// - changes made before this browser was linked, waiting for "반영 / 버리기";
+// - this browser isn't linked, so what's changed here stays here (with the way to fix it).
+export function SyncBanner({
+  link,
+  heldChanges,
+  result,
+  onDismissResult,
+  onSteamLogin,
+  onApplyHeld,
+  onDiscardHeld,
+}: {
+  link: SyncLinkState;
+  heldChanges: number;
+  result: SteamLinkResult | null;
+  onDismissResult: () => void;
+  onSteamLogin: () => Promise<string | null>;
+  onApplyHeld: () => void;
+  onDiscardHeld: () => void;
+}) {
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState("");
+  const [notMine, setNotMine] = useState(false);
+
+  async function login() {
+    setStarting(true);
+    setError("");
+    const err = await onSteamLogin();
+    // On success the page is already navigating to Steam.
+    if (err) {
+      setError(err);
+      setStarting(false);
+    }
+  }
+
+  if (result)
+    return (
+      <div className={"syncBanner " + (result === "ok" ? "ok" : "warn")} role="status">
+        <span className="syncBannerText">{STEAM_LINK_MESSAGES[result]}</span>
+        <CloseButton onClick={onDismissResult} />
+      </div>
+    );
+
+  if (heldChanges > 0)
+    return (
+      <div className="syncBanner warn" role="status">
+        <span className="syncBannerText">
+          연결되기 전에 이 브라우저에서 바꾼 내용이 {heldChanges}개 있어요. 서버에 반영할까요?
+          그사이 다른 기기에서 같은 게임을 바꿨다면 이 내용으로 덮어써져요.
+        </span>
+        <span className="syncBannerActions">
+          <button type="button" className="pollBarBtn" onClick={onApplyHeld}>
+            반영
+          </button>
+          <button type="button" className="pollBarBtnGhost" onClick={onDiscardHeld}>
+            버리기
+          </button>
+        </span>
+      </div>
+    );
+
+  if (link === "locked" && !notMine)
+    return (
+      <div className="syncBanner warn" role="status">
+        <span className="syncBannerText">
+          이 브라우저는 이 기록에 연결되지 않아서, 바꾼 내용이 이 브라우저에만 남아요. 내 계정이라면
+          Steam으로 로그인해 연결하세요.
+          {error && <span className="syncBannerError"> {error}</span>}
+        </span>
+        <span className="syncBannerActions">
+          <button type="button" className="pollBarBtn" onClick={login} disabled={starting}>
+            {starting ? "이동 중…" : "Steam으로 로그인"}
+          </button>
+          <button
+            type="button"
+            className="pollBarBtnGhost"
+            title="이 브라우저에서 바꾼 내용을 버리고 원래 기록을 보여 줘요"
+            onClick={() => {
+              setNotMine(true);
+              onDiscardHeld();
+            }}
+          >
+            내 계정이 아니에요
+          </button>
+        </span>
+      </div>
+    );
+
+  return null;
+}

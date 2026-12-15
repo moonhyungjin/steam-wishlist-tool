@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SyncQueue,
   applyOps,
+  compactOps,
   emptyMaps,
   missingEntriesAsOps,
   type SendResult,
@@ -14,7 +15,11 @@ const set = (appid: number, value: unknown, map: SyncOp["map"] = "statusMap"): S
   op: "set",
   value,
 });
-const del = (appid: number, map: SyncOp["map"] = "statusMap"): SyncOp => ({ map, appid, op: "del" });
+const del = (appid: number, map: SyncOp["map"] = "statusMap"): SyncOp => ({
+  map,
+  appid,
+  op: "del",
+});
 
 // A fake server: applies what it receives in arrival order. Each send waits until the test
 // resolves it, so tests control exactly when (and with what result) a request "lands".
@@ -41,7 +46,11 @@ function fakeServer() {
 }
 const makeQueue = (server: ReturnType<typeof fakeServer>, onLocked = () => {}) => {
   const persisted: SyncOp[][] = [];
-  const q = new SyncQueue((ops) => server.send(ops), (ops) => persisted.push([...ops]), onLocked);
+  const q = new SyncQueue(
+    (ops) => server.send(ops),
+    (s) => persisted.push([...s.ops]),
+    onLocked,
+  );
   return { q, persisted };
 };
 
@@ -72,16 +81,75 @@ describe("SyncQueue", () => {
     expect(persisted.at(-1)).toEqual([]);
   });
 
-  it("drops everything and reports when the record is locked", async () => {
+  it("pauses and keeps everything when the record is locked, sending nothing more", async () => {
     const server = fakeServer();
     let locked = false;
-    const { q } = makeQueue(server, () => (locked = true));
+    const { q, persisted } = makeQueue(server, () => (locked = true));
     q.enqueue([set(1, "playing")]);
-    q.enqueue([set(2, "playing")]);
+    q.enqueue([set(2, "playing")]); // waiting behind the request that gets refused
     await server.land("locked");
     expect(locked).toBe(true);
-    expect(q.size).toBe(0);
+    expect(q.paused).toBe(true);
+    expect(q.size).toBe(2);
     expect(server.inFlight).toBe(0);
+    q.enqueue([set(3, "dropped")]);
+    expect(server.inFlight).toBe(0);
+    expect(persisted.at(-1)).toEqual([set(1, "playing"), set(2, "playing"), set(3, "dropped")]);
+    // held ops are still replayed over a pull, so the screen doesn't snap back
+    expect(applyOps(emptyMaps(), q.opsSince(q.mark())).statusMap).toEqual({
+      1: "playing",
+      2: "playing",
+      3: "dropped",
+    });
+  });
+
+  it("resume sends the held ops; clear drops them and un-pauses", async () => {
+    const server = fakeServer();
+    const { q } = makeQueue(server);
+    q.enqueue([set(1, "playing")]);
+    await server.land("locked");
+    q.resume();
+    await server.land();
+    expect(server.maps.statusMap).toEqual({ 1: "playing" });
+    expect(q.size).toBe(0);
+
+    q.pause();
+    q.enqueue([set(2, "playing")]);
+    q.clear();
+    expect(q.paused).toBe(false);
+    expect(q.size).toBe(0);
+    q.enqueue([set(3, "playing")]);
+    expect(server.inFlight).toBe(1);
+  });
+
+  it("restores a paused queue from what it persisted", () => {
+    const server = fakeServer();
+    const q = new SyncQueue(
+      (ops) => server.send(ops),
+      () => {},
+      () => {},
+      {
+        ops: [set(1, "playing")],
+        paused: true,
+      },
+    );
+    q.enqueue([set(2, "playing")]);
+    expect(server.inFlight).toBe(0);
+    expect(q.size).toBe(2);
+  });
+
+  it("while paused, keeps one op per entry", () => {
+    const server = fakeServer();
+    const q = new SyncQueue(
+      (ops) => server.send(ops),
+      () => {},
+      () => {},
+      { ops: [], paused: true },
+    );
+    q.enqueue([set(1, "playing")]);
+    q.enqueue([set(1, "completed"), set(5, 4, "starMap")]);
+    q.enqueue([del(1)]);
+    expect(q.opsSince(0)).toEqual([set(5, 4, "starMap"), del(1)]);
   });
 
   it("replays ops confirmed after a pull's GET left, plus the unconfirmed ones", async () => {
@@ -111,6 +179,20 @@ describe("SyncQueue", () => {
     await server.land();
     expect(q.size).toBe(0);
     expect(server.maps.statusMap).toEqual({ 1: "playing", 2: "playing" });
+  });
+});
+
+describe("compactOps", () => {
+  it("keeps the last op per entry and both halves of a multi-map change", () => {
+    const ops = [
+      set(-1, "epic", "manualPlatform"),
+      set(-1, { name: "X" }, "manualGames"),
+      set(1, "playing"),
+      set(1, "completed"),
+    ];
+    expect(compactOps(ops)).toEqual([ops[0], ops[1], ops[3]]);
+    const seq = [...ops, set(-1, "steam", "manualPlatform")];
+    expect(applyOps(emptyMaps(), compactOps(seq))).toEqual(applyOps(emptyMaps(), seq));
   });
 });
 

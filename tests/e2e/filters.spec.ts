@@ -158,14 +158,14 @@ test("sync write protection: a second device is locked until it enters the owner
   await page.getByTitle("더보기").click();
   await expect(page.locator(".moreActionsTag.warn", { hasText: "연결 필요" })).toBeVisible();
   await page.getByText("동기화 코드", { exact: false }).first().click();
-  await expect(page.getByText("변경 내용이 저장되지 않아요")).toBeVisible();
+  await expect(page.getByText("변경 내용이 서버에 저장되지 않아요")).toBeVisible();
 
   // entering the wrong shape is refused, the right code connects
   await page.getByPlaceholder("코드를 붙여 넣으세요").fill("not-a-code");
-  await page.getByRole("button", { name: "연결" }).click();
+  await page.getByRole("button", { name: "연결", exact: true }).click();
   await expect(page.getByText("코드 형식이 올바르지 않아요")).toBeVisible();
   await page.getByPlaceholder("코드를 붙여 넣으세요").fill(OWNER);
-  await page.getByRole("button", { name: "연결" }).click();
+  await page.getByRole("button", { name: "연결", exact: true }).click();
   await expect(page.getByText("이 기기가 이 기록에 연결돼 있어요")).toBeVisible();
   const stored = await page.evaluate(() => localStorage.getItem("syncToken:76561198000000000"));
   expect(stored).toBe(OWNER);

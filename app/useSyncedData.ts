@@ -26,6 +26,7 @@ import {
   applyOps,
   emptyMaps,
   missingEntriesAsOps,
+  type QueueState,
   type SendResult,
   type SyncMapName,
   type SyncMaps,
@@ -55,7 +56,17 @@ const REFOCUS_PULL_MS = 30_000;
 export type SyncLinkState = "unknown" | "unclaimed" | "linked" | "locked";
 export function useSyncedData(steamId: string) {
   // Whether this browser may write the account's synced record - see app/api/sync/route.ts.
-  const [syncLink, setSyncLink] = useState<SyncLinkState>("unknown");
+  const [syncLink, setSyncLinkState] = useState<SyncLinkState>("unknown");
+  // Read inside fetch callbacks, whose closures hold stale state.
+  const syncLinkRef = useRef<SyncLinkState>("unknown");
+  function setSyncLink(next: SyncLinkState | ((prev: SyncLinkState) => SyncLinkState)) {
+    const value = typeof next === "function" ? next(syncLinkRef.current) : next;
+    syncLinkRef.current = value;
+    setSyncLinkState(value);
+  }
+  // Changes this browser made while it wasn't linked, now that it is: how many are waiting for the
+  // owner to decide whether they go up to the server (see applyHeldChanges / discardHeldChanges).
+  const [heldChanges, setHeldChanges] = useState(0);
   const [manualPlatform, setManualPlatform] = useState<Record<number, ManualPlatform>>({});
   const [manualGames, setManualGames] = useState<Record<number, Game>>({});
   const [manualPlaytime, setManualPlaytime] = useState<Record<number, number>>({});
@@ -136,16 +147,20 @@ export function useSyncedData(steamId: string) {
   }
   function queueFor(id: string): SyncQueue {
     if (queueRef.current?.id === id) return queueRef.current.queue;
-    let saved: SyncOp[] = [];
+    let saved: QueueState = { ops: [], paused: false };
     try {
       const parsed = JSON.parse(localStorage.getItem(queueKey(id)) ?? "null");
-      if (Array.isArray(parsed)) saved = parsed;
+      // A plain array is what this was stored as before the queue could pause.
+      if (Array.isArray(parsed)) saved = { ops: parsed, paused: false };
+      else if (parsed && Array.isArray(parsed.ops))
+        saved = { ops: parsed.ops, paused: parsed.paused === true };
     } catch {}
     const queue = new SyncQueue(
       (ops) => sendOps(id, ops),
-      (ops) => {
+      (state) => {
         try {
-          if (ops.length) localStorage.setItem(queueKey(id), JSON.stringify(ops));
+          if (state.ops.length || state.paused)
+            localStorage.setItem(queueKey(id), JSON.stringify(state));
           else localStorage.removeItem(queueKey(id));
         } catch {}
       },
@@ -222,10 +237,10 @@ export function useSyncedData(steamId: string) {
       try {
         localStorage.removeItem(MANUAL_REMOVED_STORAGE_KEY);
       } catch {}
-      // The previous account's unsent ops go with its data - this browser no longer holds that
-      // account's maps to replay them against.
-      queueRef.current?.queue.clear();
+      // The previous account's unsent (or held) ops stay saved under its id - a pull replays them
+      // over that account's server copy, so they're picked up again when it's opened next.
       queueRef.current = null;
+      setHeldChanges(0);
     }
     activeSyncIdRef.current = id;
   }
@@ -275,6 +290,7 @@ export function useSyncedData(steamId: string) {
         if (activeSyncIdRef.current !== null && activeSyncIdRef.current !== id) return;
         setSyncLink(d.linked === true ? "linked" : d.linked === false ? "locked" : "unclaimed");
         const canWrite = d.linked !== false;
+        if (!canWrite) queue.pause();
         let merged = false;
         try {
           merged = localStorage.getItem(mergedKey(id)) === "1";
@@ -295,9 +311,54 @@ export function useSyncedData(steamId: string) {
         try {
           localStorage.removeItem(MANUAL_REMOVED_STORAGE_KEY);
         } catch {}
+        if (canWrite && queue.paused) {
+          // Held from before this browser was linked. Achievement results are just a copy of
+          // Steam's data, so they go up on their own; the user's own edits may be old enough to
+          // overwrite something changed on another device since, so they ask first.
+          const edits = queue.opsSince(queue.mark()).filter((o) => o.map !== "achievementMap");
+          if (edits.length) setHeldChanges(edits.length);
+          else queue.resume();
+        }
         void queue.flush();
       })
       .catch(() => {});
+  }
+  function applyHeldChanges() {
+    const id = activeSyncIdRef.current;
+    setHeldChanges(0);
+    if (id) queueFor(id).resume();
+  }
+  // Drops the held changes and shows the server copy again. Also how a browser viewing someone
+  // else's account stops replaying its own edits over theirs.
+  function discardHeldChanges() {
+    const id = activeSyncIdRef.current;
+    setHeldChanges(0);
+    if (!id) return;
+    const queue = queueFor(id);
+    const wasLocked = syncLinkRef.current === "locked";
+    queue.clear();
+    if (wasLocked) queue.pause();
+    syncFromServer(id);
+  }
+  // Sends the browser to Steam's sign-in page. On the way back the server has authorized this
+  // browser's token for `id` (if the signed-in account is `id`), and the page picks up where it
+  // left off - see app/steamLink.ts. Returns an error message, or null once navigation starts.
+  async function startSteamLogin(id: string): Promise<string | null> {
+    const token = getSyncToken(id);
+    if (!/^\d{17}$/.test(id) || !token) return "먼저 Steam ID를 입력하고 목록을 불러와 주세요.";
+    try {
+      const r = await fetch("/api/auth/steam/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-sync-token": token },
+        body: JSON.stringify({ steamId: id }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || typeof d.url !== "string") return d.error ?? "Steam 로그인을 시작하지 못했어요.";
+      window.location.href = d.url;
+      return null;
+    } catch {
+      return "Steam 로그인을 시작하지 못했어요. 네트워크 상태를 확인해 주세요.";
+    }
   }
   // Adopts another device's sync code for the current account, then re-pulls its record. Changes
   // made here while locked out were never this record's, so neither they nor a catch-up upload of
@@ -306,6 +367,7 @@ export function useSyncedData(steamId: string) {
     const id = steamId.trim();
     if (!/^\d{17}$/.test(id) || !setSyncToken(id, code)) return false;
     queueFor(id).clear();
+    setHeldChanges(0);
     try {
       localStorage.setItem(mergedKey(id), "1");
     } catch {}
@@ -337,6 +399,10 @@ export function useSyncedData(steamId: string) {
   return {
     syncLink,
     linkSyncCode,
+    heldChanges,
+    applyHeldChanges,
+    discardHeldChanges,
+    startSteamLogin,
     manualPlatform,
     setManualPlatform,
     manualGames,

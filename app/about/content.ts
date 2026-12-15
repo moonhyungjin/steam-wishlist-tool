@@ -113,7 +113,7 @@ export const EN: AboutContent = {
   footerGithub: "GitHub repository",
   footerOpenTool: "Open the Tool",
   footerDisclaimer:
-    "A small personal tool for browsing a Steam wishlist and comparing game details. This is an independent fan-made project and is not affiliated with or endorsed by Valve or Steam, or by IsThereAnyDeal. Steam-related names and marks are used only for descriptive purposes.",
+    "A small personal tool for browsing a Steam wishlist and comparing game details. This is an independent fan-made project and is not affiliated with or endorsed by Valve or Steam, or by IsThereAnyDeal. Steam-related names and marks are used only for descriptive purposes. “Sign in through Steam” uses Steam's official OpenID sign-in: your password stays on steamcommunity.com, and this site only learns your Steam ID, which it uses to let that browser save your play status and ratings.",
 };
 
 export const KO: AboutContent = {
@@ -184,5 +184,5 @@ export const KO: AboutContent = {
   footerGithub: "GitHub 저장소",
   footerOpenTool: "도구 열기",
   footerDisclaimer:
-    "스팀 위시리스트를 둘러보고 게임 정보를 비교하는 개인용 소도구입니다. 이 프로젝트는 Valve나 Steam, IsThereAnyDeal과 무관한 독립 팬 프로젝트이며, 어떠한 제휴나 보증 관계도 없습니다. 스팀 관련 명칭과 상표는 설명 목적으로만 사용됩니다.",
+    "스팀 위시리스트를 둘러보고 게임 정보를 비교하는 개인용 소도구입니다. 이 프로젝트는 Valve나 Steam, IsThereAnyDeal과 무관한 독립 팬 프로젝트이며, 어떠한 제휴나 보증 관계도 없습니다. 스팀 관련 명칭과 상표는 설명 목적으로만 사용됩니다. ‘Steam으로 로그인’은 Steam 공식 OpenID 로그인을 써요. 비밀번호는 Steam 사이트에만 입력하고, 이 사이트는 Steam ID만 전달받아 그 브라우저에서 진행 상태와 평가를 저장할 수 있게 하는 데만 써요.",
 };

@@ -1,0 +1,66 @@
+import { NextRequest, NextResponse } from "next/server";
+import { randomBytes } from "node:crypto";
+import { TOKEN_RE, hashToken, syncKeyPrefix } from "../../../../syncAuth";
+import { allowedOrigins, loginUrl } from "../../../../steamOpenId";
+import {
+  COOKIE_PATH,
+  NONCE_COOKIE,
+  PENDING_TTL_SECONDS,
+  getRedis,
+  pendingKey,
+  type PendingLink,
+} from "../shared";
+
+// Starts "Steam으로 로그인" for one account: remembers which browser token to authorize, and
+// returns the steamcommunity.com URL the page navigates to. See ../callback for the other half.
+const RATE_LIMIT = 20; // attempts per IP per window
+const RATE_WINDOW_SECONDS = 10 * 60;
+
+export async function POST(request: NextRequest) {
+  const origin = request.nextUrl.origin;
+  if (!allowedOrigins().has(origin))
+    return NextResponse.json(
+      { error: "이 주소에서는 Steam 로그인을 쓸 수 없어요." },
+      { status: 400 },
+    );
+  // Only this app's own pages may start a sign-in. The required custom header below already forces
+  // a CORS preflight for cross-site callers; these headers are checked as well when present.
+  const reqOrigin = request.headers.get("origin");
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if ((reqOrigin && reqOrigin !== origin) || (fetchSite && fetchSite !== "same-origin"))
+    return NextResponse.json({ error: "잘못된 요청이에요." }, { status: 403 });
+
+  const token = request.headers.get("x-sync-token") ?? "";
+  if (!TOKEN_RE.test(token))
+    return NextResponse.json({ error: "동기화 토큰이 필요합니다." }, { status: 401 });
+  const body = await request.json().catch(() => null);
+  const steamId = body?.steamId;
+  if (typeof steamId !== "string" || !/^\d{17}$/.test(steamId))
+    return NextResponse.json({ error: "steamId가 필요합니다." }, { status: 400 });
+
+  const client = getRedis();
+  if (!client)
+    return NextResponse.json({ error: "동기화 서버가 설정되지 않았어요." }, { status: 503 });
+
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+  const rateKey = `${syncKeyPrefix()}ratelimit:steamlogin:${ip}`;
+  const attempts = await client.incr(rateKey);
+  if (attempts === 1) await client.expire(rateKey, RATE_WINDOW_SECONDS);
+  if (attempts > RATE_LIMIT)
+    return NextResponse.json({ error: "잠시 후 다시 시도해 주세요." }, { status: 429 });
+
+  const nonce = randomBytes(32).toString("hex");
+  const pending: PendingLink = { steamId, tokenHash: hashToken(token) };
+  await client.set(pendingKey(nonce), pending, { ex: PENDING_TTL_SECONDS });
+
+  const res = NextResponse.json({ url: loginUrl(origin, nonce) });
+  res.cookies.set(NONCE_COOKIE, nonce, {
+    httpOnly: true,
+    secure: origin.startsWith("https://"),
+    // Lax, not Strict: the callback is a top-level navigation coming back from steamcommunity.com.
+    sameSite: "lax",
+    path: COOKIE_PATH,
+    maxAge: PENDING_TTL_SECONDS,
+  });
+  return res;
+}
