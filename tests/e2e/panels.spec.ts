@@ -64,3 +64,27 @@ test("starting a poll closes the open panel; opening a panel keeps the poll", as
   await expect(panel(page, "스토어 국가")).toBeVisible();
   await expect(page.locator(".pollBar")).toContainText("1개 선택됨");
 });
+
+test("in poll mode a click on a library game's title or cover only picks it", async ({ page }) => {
+  // openLibraryOrStore tries steam:// and opens the store in a new tab unless the window blurs
+  // within 1.2s. Keep blur away from the app and record window.open, so the fallback shows up
+  // every time instead of depending on how the headless browser handles steam://.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __opened: string[] };
+    w.__opened = [];
+    window.addEventListener("blur", (e) => e.stopImmediatePropagation(), true);
+    window.open = (url?: string | URL) => {
+      w.__opened.push(String(url));
+      return null;
+    };
+  });
+  await setup(page);
+  await menu(page, "플레이 투표 만들기");
+  await page.getByText("Game 1").first().click();
+  await page.locator(".game .cover").nth(1).click();
+  await expect(page.locator(".pollBar")).toContainText("2개 선택됨");
+  await page.waitForTimeout(1600); // past the 1.2s fallback
+  const opened = await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened);
+  expect(opened).toEqual([]);
+  expect(page.url()).toMatch(/^http:\/\/localhost:\d+\/$/);
+});
