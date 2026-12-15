@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
+import { getRedis } from "../../serverUtil";
+import { isSteamId64 } from "../../constants";
 import {
   SYNC_MAPS,
   emptyMaps,
@@ -15,14 +17,6 @@ import { TOKEN_RE, authorizeWrite, hashToken, linkState, syncKeyPrefix } from ".
 // since they're just a re-fetchable mirror of Steam's own data. Not configuring the env vars is a
 // valid state (personal single-device use) - both handlers report that back instead of erroring,
 // so the app keeps working on localStorage alone.
-let redis: Redis | null | undefined;
-function getRedis(): Redis | null {
-  if (redis !== undefined) return redis;
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  redis = url && token ? new Redis({ url, token }) : null;
-  return redis;
-}
 
 // Storage: one Redis hash per map (field = appid, value = the entry as JSON text), written with
 // per-entry HSET/HDEL - see app/syncOps.ts for why writes are ops instead of whole maps. Values are
@@ -103,7 +97,7 @@ async function readMaps(client: Redis, steamId: string): Promise<SyncMaps> {
 
 export async function GET(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid");
-  if (!steamId || !/^\d{17}$/.test(steamId))
+  if (!isSteamId64(steamId))
     return NextResponse.json({ error: "steamid가 필요합니다." }, { status: 400 });
   const client = getRedis();
   if (!client) return NextResponse.json({ configured: false });
@@ -118,7 +112,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null);
   const steamId = body?.steamId;
-  if (!steamId || !/^\d{17}$/.test(steamId))
+  if (!isSteamId64(steamId))
     return NextResponse.json({ error: "steamId가 필요합니다." }, { status: 400 });
   const client = getRedis();
   if (!client) return NextResponse.json({ configured: false });

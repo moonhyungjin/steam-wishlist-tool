@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Redis } from "@upstash/redis";
+import { NO_DB_ERROR, getRedis } from "../../serverUtil";
+import { isSteamId64 } from "../../constants";
 
 // Shareable "which game should I buy?" polls - a public, login-free page separate from the rest
 // of this app (which always requires a SteamID64). Candidates are a snapshot taken at creation
 // time (name/image/price frozen then), not re-fetched live - voters are just picking among a few
 // options, so a price changing mid-poll doesn't need to be reflected.
-let redis: Redis | null | undefined;
-function getRedis(): Redis | null {
-  if (redis !== undefined) return redis;
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  redis = url && token ? new Redis({ url, token }) : null;
-  return redis;
-}
 
 // No reason for these to live forever - a stale poll nobody's looking at anymore should just age
 // out of Redis on its own instead of accumulating keys forever.
@@ -41,11 +34,16 @@ export type PollData = {
 };
 
 // Short, URL-friendly, not globally unique-guaranteed but collision odds are negligible at this
-// app's scale - no need for a real UUID in the link.
+// app's scale - no need for a real UUID in the link. Always holds a letter other than "e": an id
+// that parses as a JSON number ("123", "1e5") would come back from Upstash's auto-parsing zrange
+// (see /api/my-polls) as a number, losing leading zeros.
 function makePollId(): string {
-  return (
-    Math.random().toString(36).slice(2, 7) + Math.random().toString(36).slice(2, 7)
-  ).slice(0, 9);
+  for (;;) {
+    const id = (
+      Math.random().toString(36).slice(2, 7) + Math.random().toString(36).slice(2, 7)
+    ).slice(0, 9);
+    if (/[a-df-z]/.test(id)) return id;
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -73,8 +71,7 @@ export async function POST(request: NextRequest) {
   const question = (rawQuestion || DEFAULT_QUESTION).slice(0, MAX_QUESTION_LENGTH);
 
   const client = getRedis();
-  if (!client)
-    return NextResponse.json({ error: "서버 DB가 설정되어 있지 않습니다." }, { status: 503 });
+  if (!client) return NextResponse.json({ error: NO_DB_ERROR }, { status: 503 });
 
   const votes: Record<number, number> = {};
   for (const c of candidates) votes[c.appid] = 0;
@@ -88,7 +85,7 @@ export async function POST(request: NextRequest) {
   // client silently wipe it - this is an append-only sorted set with nothing to merge. Best
   // effort: failing to record it must never fail the poll creation itself.
   const owner = typeof body?.ownerSteamId === "string" ? body.ownerSteamId : "";
-  if (/^\d{17}$/.test(owner)) {
+  if (isSteamId64(owner)) {
     try {
       const listKey = `mypolls:${owner}`;
       await client.zadd(listKey, { score: data.createdAt, member: pollId });

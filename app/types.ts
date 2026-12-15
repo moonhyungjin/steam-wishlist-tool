@@ -40,7 +40,7 @@ export type Game = {
   // apart from base games directly) - /api/games (the store-page lookup used for owned/wishlist
   // games) has no reliable way to tell, so it always reports false there.
   isDlc: boolean;
-  // All-time low across every shop ITAD tracks (not Steam-only) - undefined means "not checked
+  // Steam's own all-time low, via ITAD (storelow, shops=61) - undefined means "not checked
   // yet", null means "checked, ITAD has no price history for this game" (see enrichLowestPrice).
   lowestPrice?: LowestPrice | null;
   // discountEndTimestamp as of the last time lowestPrice was actually fetched - lets

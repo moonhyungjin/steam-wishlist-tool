@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { type MyPoll } from "../types";
+import { isSteamId64 } from "../constants";
 import { CloseButton } from "./CloseButton";
 // Lists the polls this Steam ID has created (server-side, see /api/my-polls) so a poll link that
 // was never copied can still be found - along with a quick results summary, which is usually what
@@ -10,7 +11,7 @@ export function MyPollsPanel({ steamId, onClose }: { steamId: string; onClose: (
   const [polls, setPolls] = useState<MyPoll[] | null>(null);
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const validId = /^\d{17}$/.test(steamId);
+  const validId = isSteamId64(steamId);
 
   useEffect(() => {
     if (!validId) return;

@@ -1,16 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isSteamId64 } from "../../constants";
+import { STEAM_ID_ERROR, fetchUpstream, jsonError } from "../../serverUtil";
 export async function GET(request: NextRequest) {
-  const steamId = request.nextUrl.searchParams.get("steamid") || process.env.STEAM_ID;
-  if (!steamId) return NextResponse.json({ error: "steamid가 필요합니다." }, { status: 400 });
-  if (!/^\d{17}$/.test(steamId))
-    return NextResponse.json({ error: "Steam ID64는 17자리 숫자여야 합니다." }, { status: 400 });
+  const steamId = request.nextUrl.searchParams.get("steamid");
+  if (!steamId) return jsonError("steamid가 필요합니다.", 400);
+  if (!isSteamId64(steamId)) return jsonError(STEAM_ID_ERROR, 400);
   const url = new URL("https://api.steampowered.com/IWishlistService/GetWishlist/v1/");
   url.searchParams.set("steamid", steamId);
   try {
-    const response = await fetch(url, {
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
+    const response = await fetchUpstream(url, { headers: { Accept: "application/json" } });
     const text = await response.text();
     if (!response.ok)
       return NextResponse.json(

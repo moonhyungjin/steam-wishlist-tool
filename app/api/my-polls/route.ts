@@ -1,32 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Redis } from "@upstash/redis";
+import { getRedis } from "../../serverUtil";
+import { isSteamId64 } from "../../constants";
+import type { MyPoll } from "../../types";
 import { MAX_LISTED_POLLS, type PollData } from "../poll/route";
 
 // "My polls" - the polls a Steam ID has created, so a creator who closed the link bar without
 // copying it can find the poll (and its results) again. Same trust model as /api/sync: keyed by
 // the public Steam ID, no login. Poll links are meant to be shared anyway, so nothing here is more
 // sensitive than the polls themselves.
-let redis: Redis | null | undefined;
-function getRedis(): Redis | null {
-  if (redis !== undefined) return redis;
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  redis = url && token ? new Redis({ url, token }) : null;
-  return redis;
-}
 
-export type MyPollSummary = {
-  pollId: string;
-  question: string;
-  createdAt: number;
-  candidateCount: number;
-  totalVotes: number;
-  leader: { name: string; votes: number } | null;
-};
+type MyPollSummary = MyPoll;
 
 export async function GET(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid") ?? "";
-  if (!/^\d{17}$/.test(steamId))
+  if (!isSteamId64(steamId))
     return NextResponse.json({ error: "steamid가 필요합니다." }, { status: 400 });
   const client = getRedis();
   if (!client) return NextResponse.json({ polls: [] satisfies MyPollSummary[], configured: false });
@@ -69,7 +56,7 @@ export async function GET(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid") ?? "";
   const pollId = request.nextUrl.searchParams.get("pollid") ?? "";
-  if (!/^\d{17}$/.test(steamId) || !pollId)
+  if (!isSteamId64(steamId) || !pollId)
     return NextResponse.json({ error: "steamid와 pollid가 필요합니다." }, { status: 400 });
   const client = getRedis();
   if (!client) return NextResponse.json({ ok: false, configured: false });

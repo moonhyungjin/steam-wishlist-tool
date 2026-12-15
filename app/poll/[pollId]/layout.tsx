@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Redis } from "@upstash/redis";
+import { getRedis } from "../../serverUtil";
 import type { PollData } from "../../api/poll/route";
 import { OG_IMAGE } from "../../siteMeta";
 
@@ -7,14 +7,6 @@ import { OG_IMAGE } from "../../siteMeta";
 // metadata - so the per-poll <title> and link-preview tags come from this server layout instead.
 // Without it every shared poll link showed the site-wide "My Steam Wishlist" title, both in the
 // browser tab and in the preview card chat apps build from the page's og: tags.
-let redis: Redis | null | undefined;
-function getRedis(): Redis | null {
-  if (redis !== undefined) return redis;
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  redis = url && token ? new Redis({ url, token }) : null;
-  return redis;
-}
 
 const SITE = "My Steam Wishlist";
 

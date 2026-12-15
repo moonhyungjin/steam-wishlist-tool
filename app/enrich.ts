@@ -2,6 +2,16 @@ import { DEFAULT_COUNTRY } from "./countries";
 import { type Game, type LowestPrice, type AchievementInfo } from "./types";
 import { mergeGamesInto } from "./gameLogic";
 import { ACHIEVEMENT_CHUNK, CHUNK, META_CHUNK, LOWPRICE_CHUNK, sleep } from "./constants";
+// One of our own API routes, as parsed JSON - or null on a network error, a non-ok status, or a
+// body that isn't JSON (a platform timeout page). Every pass below treats null as "try later".
+async function getJson<T>(url: string): Promise<T | null> {
+  try {
+    const r = await fetch(url);
+    return r.ok ? ((await r.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
 // Shared by both loaders: fetch store data for whatever appids aren't already loaded, then keep
 // retrying just the still-missing ones a few times at a gentle pace. Returns the cumulative map;
 // onProgress is called after every chunk so callers can mirror it into their own state/cache.
@@ -23,9 +33,10 @@ export async function enrichGames(
   // it) can't tell later updates happened at all, since it looks like the "same" state each time.
   let loaded: Record<number, Game> = { ...existingGames };
   async function fetchChunk(chunk: number[]): Promise<Record<string, Game> | null> {
-    const r = await fetch(`/api/games?appids=${chunk.join(",")}&cc=${country}`);
-    const d = await r.json();
-    return r.ok ? (d.games ?? {}) : null;
+    const d = await getJson<{ games?: Record<string, Game> }>(
+      `/api/games?appids=${chunk.join(",")}&cc=${country}`,
+    );
+    return d ? (d.games ?? {}) : null;
   }
   const missingInitial = appids.filter((id) => forceRefresh || !(id in loaded));
   for (let i = 0; i < missingInitial.length; i += CHUNK) {
@@ -45,9 +56,8 @@ export async function enrichGames(
   // being rate-limited in practice - so there's nothing to gain from hammering it further. Uses
   // the same "not yet loaded" check regardless of forceRefresh - the first pass already covered
   // every appid when forcing, so this retry is only ever for genuinely failed fetches.
-  for (let attempt = 0; attempt < 1; attempt++) {
-    const missing = appids.filter((id) => !(id in loaded));
-    if (!missing.length) break;
+  const missing = appids.filter((id) => !(id in loaded));
+  if (missing.length) {
     await sleep(2000);
     for (let i = 0; i < missing.length; i += CHUNK) {
       const newGames = await fetchChunk(missing.slice(i, i + CHUNK));
@@ -77,9 +87,10 @@ export async function enrichMetacritic(
   const missing = appids.filter((id) => current[id] && current[id].metacritic === undefined);
   for (let i = 0; i < missing.length; i += META_CHUNK) {
     const chunk = missing.slice(i, i + META_CHUNK);
-    const r = await fetch(`/api/metacritic?appids=${chunk.join(",")}`);
-    const d = await r.json();
-    if (!r.ok) return;
+    const d = await getJson<{ scores?: Record<string, number | null>; blocked?: boolean }>(
+      `/api/metacritic?appids=${chunk.join(",")}`,
+    );
+    if (!d) return;
     const updates: Record<number, Game> = {};
     for (const [id, score] of Object.entries(d.scores ?? {})) {
       const appid = Number(id);
@@ -119,9 +130,10 @@ export async function enrichLowestPrice(
   });
   for (let i = 0; i < missing.length; i += LOWPRICE_CHUNK) {
     const chunk = missing.slice(i, i + LOWPRICE_CHUNK);
-    const r = await fetch(`/api/lowestprice?appids=${chunk.join(",")}&cc=${country}`);
-    const d = await r.json();
-    if (!r.ok) return;
+    const d = await getJson<{ prices?: Record<string, LowestPrice | null>; configured?: boolean }>(
+      `/api/lowestprice?appids=${chunk.join(",")}&cc=${country}`,
+    );
+    if (!d) return;
     const updates: Record<number, Game> = {};
     // /api/lowestprice deliberately omits an appid from its response (rather than returning
     // null) when it's stale/missing but past its own per-request refresh cap - that means "not
@@ -162,11 +174,11 @@ export async function enrichAchievements(
   const targets = appids.filter((id) => forceIds.has(id) || !(id in initial));
   for (let i = 0; i < targets.length; i += ACHIEVEMENT_CHUNK) {
     const chunk = targets.slice(i, i + ACHIEVEMENT_CHUNK);
-    const r = await fetch(
-      `/api/achievements?steamid=${encodeURIComponent(steamId)}&appids=${chunk.join(",")}`,
-    );
-    const d = await r.json();
-    if (!r.ok) return;
+    const d = await getJson<{
+      achievements?: Record<string, AchievementInfo | null>;
+      blocked?: boolean;
+    }>(`/api/achievements?steamid=${encodeURIComponent(steamId)}&appids=${chunk.join(",")}`);
+    if (!d) return;
     const updates: Record<number, AchievementInfo | null> = {};
     for (const [id, info] of Object.entries(d.achievements ?? {})) {
       updates[Number(id)] = info as AchievementInfo | null;

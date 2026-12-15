@@ -18,6 +18,7 @@ import {
   MANUAL_GAMES_STORAGE_KEY,
   MANUAL_PLAYTIME_STORAGE_KEY,
   MANUAL_REMOVED_STORAGE_KEY,
+  isSteamId64,
 } from "./constants";
 import {
   SYNC_MAPS,
@@ -187,7 +188,7 @@ export function useSyncedData(steamId: string) {
     const next = applyOps(currentMaps(), ops);
     for (const map of new Set(ops.map((o) => o.map))) commit(map, next[map]);
     const id = activeSyncIdRef.current ?? steamId.trim();
-    if (/^\d{17}$/.test(id)) queueFor(id).enqueue(ops);
+    if (isSteamId64(id)) queueFor(id).enqueue(ops);
   }
   const setOrDel = (map: SyncMapName, appid: number, value: unknown): SyncOp =>
     value == null ? { map, appid, op: "del" } : { map, appid, op: "set", value };
@@ -357,7 +358,7 @@ export function useSyncedData(steamId: string) {
   // left off - see app/steamLink.ts. Returns an error message, or null once navigation starts.
   async function startSteamLogin(id: string): Promise<string | null> {
     const token = getSyncToken(id);
-    if (!/^\d{17}$/.test(id) || !token) return "먼저 Steam ID를 입력하고 목록을 불러와 주세요.";
+    if (!isSteamId64(id) || !token) return "먼저 Steam ID를 입력하고 목록을 불러와 주세요.";
     try {
       const r = await fetch("/api/auth/steam/start", {
         method: "POST",
@@ -377,7 +378,7 @@ export function useSyncedData(steamId: string) {
   // this device's local data get written into it.
   function linkSyncCode(code: string): boolean {
     const id = steamId.trim();
-    if (!/^\d{17}$/.test(id) || !setSyncToken(id, code)) return false;
+    if (!isSteamId64(id) || !setSyncToken(id, code)) return false;
     queueFor(id).clear();
     setHeldChanges(0);
     try {

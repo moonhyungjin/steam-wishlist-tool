@@ -3,6 +3,8 @@
 // all this app uses it for: proving a browser belongs to the account whose ID64 it is viewing, so
 // that browser may write the synced record (see app/syncAuth.ts).
 
+import { PRODUCTION_URL } from "./siteMeta";
+
 export const STEAM_OPENID = "https://steamcommunity.com/openid/login";
 const NS = "http://specs.openid.net/auth/2.0";
 const IDENTIFIER_SELECT = "http://specs.openid.net/auth/2.0/identifier_select";
@@ -23,7 +25,7 @@ const MUST_BE_SIGNED = [
 // dev server), never from the request's Host header alone - a forged Host would otherwise make
 // Steam send the assertion back to an origin of the attacker's choosing.
 export function allowedOrigins(): Set<string> {
-  const out = new Set<string>(["https://steam-wishlist-tool.vercel.app"]);
+  const out = new Set<string>([PRODUCTION_URL]);
   for (const host of [
     process.env.VERCEL_PROJECT_PRODUCTION_URL,
     process.env.VERCEL_BRANCH_URL,

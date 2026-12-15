@@ -1,27 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { isSteamId64, sleep } from "../../constants";
+import {
+  NO_KEY_ERROR,
+  STEAM_ID_ERROR,
+  fetchUpstream,
+  jsonError,
+  parseAppids,
+} from "../../serverUtil";
 
 export async function GET(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid");
-  // Same fallback as /api/library and /api/profile - GetPlayerAchievements just needs *a* valid
-  // key, not one belonging to the profile being looked up.
-  const key = request.nextUrl.searchParams.get("key") || process.env.STEAM_API_KEY;
+  // GetPlayerAchievements just needs *a* valid key, not one belonging to the profile looked up.
+  const key = process.env.STEAM_API_KEY;
   const raw = request.nextUrl.searchParams.get("appids");
-  if (!steamId || !key || !raw)
-    return NextResponse.json({ error: "steamid, key, appids가 필요합니다." }, { status: 400 });
-  if (!/^\d{17}$/.test(steamId))
-    return NextResponse.json({ error: "Steam ID64는 17자리 숫자여야 합니다." }, { status: 400 });
-  const appids = [
-    ...new Set(
-      raw
-        .split(",")
-        .map(Number)
-        .filter((x) => Number.isInteger(x) && x > 0),
-    ),
-  ];
-  if (!appids.length || appids.length > 100)
-    return NextResponse.json({ error: "appids는 1~100개까지입니다." }, { status: 400 });
+  if (!steamId || !raw) return jsonError("steamid, appids가 필요합니다.", 400);
+  if (!isSteamId64(steamId)) return jsonError(STEAM_ID_ERROR, 400);
+  if (!key) return jsonError(NO_KEY_ERROR, 503);
+  const appids = parseAppids(raw, 100);
+  if (!Array.isArray(appids)) return appids;
 
   const achievements: Record<string, { achieved: number; total: number; percent: number } | null> =
     {};
@@ -38,7 +34,7 @@ export async function GET(request: NextRequest) {
           url.searchParams.set("key", key);
           url.searchParams.set("steamid", steamId);
           url.searchParams.set("l", "koreana");
-          const response = await fetch(url, { cache: "no-store" });
+          const response = await fetchUpstream(url);
           if (response.status === 429) {
             blocked = true;
             return;
