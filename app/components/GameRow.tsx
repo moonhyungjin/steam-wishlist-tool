@@ -113,6 +113,14 @@ export function GameRow({
   // the client launch is worth attempting the same as a genuinely-synced item.
   const tryLibrary = view === "library" && (!manual || manual === "steam");
   const pollChecked = pollMode && pollSelected.has(item.appid);
+  // Shared by the cover and the title. In poll mode a click on either only picks the game (the
+  // row's handler below): this runs first, so without the early return a pick on the library tab
+  // also tried steam:// and then opened the store page in a new tab.
+  function onStoreLinkClick(e: React.MouseEvent) {
+    if (pollMode || !tryLibrary || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    openLibraryOrStore(item.appid);
+  }
   return (
     <article
       className={"game" + (pollMode ? " pollActive" : "") + (pollChecked ? " pollSelected" : "")}
@@ -155,11 +163,7 @@ export function GameRow({
                 ? "Steam 라이브러리에서 열기 (Steam 미설치 시 상점 페이지)"
                 : "스팀 상점 페이지 열기"
             }
-            onClick={(e) => {
-              if (!tryLibrary || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              openLibraryOrStore(item.appid);
-            }}
+            onClick={onStoreLinkClick}
           >
             {g?.headerImage ? (
               <img src={g.headerImage} alt="" loading="lazy" decoding="async" />
@@ -182,11 +186,7 @@ export function GameRow({
                 href={`https://store.steampowered.com/app/${item.appid}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(e) => {
-                  if (!tryLibrary || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                  e.preventDefault();
-                  openLibraryOrStore(item.appid);
-                }}
+                onClick={onStoreLinkClick}
                 title={
                   tryLibrary
                     ? "Steam 라이브러리에서 열기 (Steam 미설치 시 상점 페이지)"
