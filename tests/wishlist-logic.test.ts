@@ -16,6 +16,7 @@ import {
   refreshStatus,
   recommendScore,
   sortItems,
+  stripRegionPrices,
 } from "../app/gameLogic";
 import type { Game } from "../app/types";
 
@@ -393,5 +394,37 @@ describe("countBy", () => {
       steam: 2,
       epic: 1,
     });
+  });
+});
+
+describe("stripRegionPrices", () => {
+  it("blanks every region-dependent field and keeps the rest", () => {
+    const g = game(1, {
+      price: "₩ 10,000",
+      initialPrice: "₩ 20,000",
+      priceValue: 1000000,
+      discountPercent: 50,
+      discountEndDate: "2030년 1월 1일",
+      discountEndTimestamp: 1893456000,
+      lowestPrice: low(5000),
+      lowestPriceCheckedForEnd: 1893456000,
+      metacritic: 88,
+      genres: ["액션"],
+    });
+    const out = stripRegionPrices({ 1: g })[1];
+    expect(out).toMatchObject({
+      price: "",
+      initialPrice: null,
+      priceValue: null,
+      discountPercent: 0,
+      discountEndDate: null,
+      discountEndTimestamp: null,
+      lowestPrice: undefined,
+      lowestPriceCheckedForEnd: undefined,
+      name: "game1",
+      metacritic: 88,
+      genres: ["액션"],
+    });
+    expect(lowestPriceStatus(out)).toBe("none");
   });
 });

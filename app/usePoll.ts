@@ -59,7 +59,7 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
         appid,
         name: g?.name ?? String(appid),
         headerImage: g?.headerImage ?? null,
-        price: g?.price ?? "정보 없음",
+        price: g?.price || "정보 없음",
       };
     });
     const question = pollKind === "play" ? "어떤 게임을 먼저 할까요?" : "어떤 게임을 살까요?";
