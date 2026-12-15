@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { loadWishlist, mockApis } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { fullGame, loadWishlist, mockApis } from "./helpers";
 
 test("lowest-price markers show only on discounted games", async ({ page }) => {
   await mockApis(
@@ -172,4 +172,91 @@ test("the refresh button shows a 'due' dot after a day and clears it after refre
 
   await page.getByRole("button", { name: /찜목록 새로고침/ }).click();
   await expect(page.locator(".refreshBtn .refreshDot")).toHaveCount(0);
+});
+
+// Region change: every price field is in the old currency. A game the new region doesn't return
+// (or a request that fails) must not keep the old price, in the list or in the cache that gets
+// stamped with the new region.
+async function pickCountry(page: Page, label: string) {
+  await page.getByTitle("더보기").click();
+  await page.locator(".moreActionsMenu").getByText("국가 설정").click();
+  await page.locator(".countryOption", { hasText: label }).click();
+}
+async function mockRegionalGames(page: Page, usFails: () => boolean) {
+  await page.route("**/api/games**", (r) => {
+    const url = new URL(r.request().url());
+    const ids = (url.searchParams.get("appids") ?? "").split(",").map(Number);
+    const us = url.searchParams.get("cc") === "US";
+    if (us && usFails()) return r.fulfill({ status: 502, json: { error: "Steam 요청 실패" } });
+    const out: Record<number, unknown> = {};
+    for (const id of ids) {
+      // game 2 isn't sold in the US store: Steam leaves it out of the answer
+      if (us && id === 2) continue;
+      out[id] = fullGame({
+        appid: id,
+        name: `Game ${id}`,
+        priceValue: us ? 999 : 1000000,
+        price: us ? "$9.99" : "₩ 10,000",
+      });
+    }
+    return r.fulfill({ json: { games: out } });
+  });
+}
+const cachedPrices = (page: Page) =>
+  page.evaluate(() => {
+    const c = JSON.parse(localStorage.getItem("wishlist:cache") ?? "null");
+    if (!c) return null;
+    const games = c.games as Record<string, { price: string }>;
+    return { country: c.country, prices: Object.values(games).map((g) => g.price) };
+  });
+
+test("a region change leaves no old-currency price behind, even for games the new region omits", async ({
+  page,
+}) => {
+  await mockApis(
+    page,
+    [1, 2].map((appid) => ({ appid, name: `Game ${appid}`, priceValue: 1000000 })),
+  );
+  await mockRegionalGames(page, () => false);
+  await loadWishlist(page);
+  await expect(page.locator(".chip", { hasText: "₩ 10,000" })).toHaveCount(2);
+
+  await pickCountry(page, "미국");
+  await expect(page.locator(".chip", { hasText: "$9.99" })).toHaveCount(1);
+  await expect(page.locator(".chip", { hasText: "₩" })).toHaveCount(0);
+  await expect.poll(() => cachedPrices(page)).toEqual({ country: "US", prices: ["$9.99", ""] });
+
+  // and back: KR -> US -> KR restores won prices for both
+  await pickCountry(page, "대한민국");
+  await expect(page.locator(".chip", { hasText: "₩ 10,000" })).toHaveCount(2);
+  await expect(page.locator(".chip", { hasText: "$" })).toHaveCount(0);
+  await expect
+    .poll(() => cachedPrices(page))
+    .toEqual({ country: "KR", prices: ["₩ 10,000", "₩ 10,000"] });
+});
+
+test("a failed price request after a region change doesn't keep the old currency, and is retried", async ({
+  page,
+}) => {
+  let usFails = true;
+  let usCalls = 0;
+  await mockApis(
+    page,
+    [1, 2].map((appid) => ({ appid, name: `Game ${appid}`, priceValue: 1000000 })),
+  );
+  await mockRegionalGames(page, () => {
+    usCalls++;
+    // the first US request fails, the retry gets through
+    const fail = usFails;
+    usFails = false;
+    return fail;
+  });
+  await loadWishlist(page);
+  await expect(page.locator(".chip", { hasText: "₩ 10,000" })).toHaveCount(2);
+
+  await pickCountry(page, "미국");
+  await expect(page.locator(".chip", { hasText: "₩" })).toHaveCount(0);
+  await expect(page.locator(".chip", { hasText: "$9.99" })).toHaveCount(1);
+  expect(usCalls).toBe(2);
+  await expect.poll(() => cachedPrices(page)).toEqual({ country: "US", prices: ["$9.99", ""] });
 });

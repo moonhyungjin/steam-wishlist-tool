@@ -38,10 +38,15 @@ export async function enrichGames(
     );
     return d ? (d.games ?? {}) : null;
   }
+  // Ids this run actually got an answer for. The retry below goes by this, not by "already in
+  // the map": on a forced refresh every id is in the map from the start (possibly with prices
+  // blanked by a region change), so a failed chunk would otherwise never be asked again.
+  const answered = new Set<number>();
   const missingInitial = appids.filter((id) => forceRefresh || !(id in loaded));
   for (let i = 0; i < missingInitial.length; i += CHUNK) {
     const newGames = await fetchChunk(missingInitial.slice(i, i + CHUNK));
     if (!newGames) continue;
+    for (const id of Object.keys(newGames)) answered.add(Number(id));
     // Per-game merge (mergeGamesInto), not a wholesale {...loaded, ...newGames} - /api/games
     // doesn't know about metacritic/lowestPrice/lowestPriceCheckedForEnd (those come from their
     // own separate enrichment passes, never part of this response), so a top-level spread would
@@ -53,10 +58,8 @@ export async function enrichGames(
   }
   // Only one short retry: some appids (delisted, tools, soundtracks, redirected listings) never
   // resolve no matter how many times you ask, and IStoreBrowseService hasn't shown any sign of
-  // being rate-limited in practice - so there's nothing to gain from hammering it further. Uses
-  // the same "not yet loaded" check regardless of forceRefresh - the first pass already covered
-  // every appid when forcing, so this retry is only ever for genuinely failed fetches.
-  const missing = appids.filter((id) => !(id in loaded));
+  // being rate-limited in practice - so there's nothing to gain from hammering it further.
+  const missing = missingInitial.filter((id) => !answered.has(id));
   if (missing.length) {
     await sleep(2000);
     for (let i = 0; i < missing.length; i += CHUNK) {

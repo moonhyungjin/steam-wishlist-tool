@@ -246,6 +246,28 @@ export function openLibraryOrStore(appid: number) {
   window.addEventListener("blur", onBlur);
   window.location.href = `steam://nav/games/details/${appid}`;
 }
+// Everything about a game that depends on the store region. A region change blanks these rather
+// than keeping the old values until the new ones arrive: a chunk that fails, or a game the new
+// region doesn't sell, would otherwise keep the old currency forever - and the cache written
+// afterwards would stamp it with the new region. An empty price hides the price chip.
+export function withoutRegionPrices(g: Game): Game {
+  return {
+    ...g,
+    price: "",
+    initialPrice: null,
+    priceValue: null,
+    discountPercent: 0,
+    discountEndDate: null,
+    discountEndTimestamp: null,
+    lowestPrice: undefined,
+    lowestPriceCheckedForEnd: undefined,
+  };
+}
+export function stripRegionPrices(games: Record<number, Game>): Record<number, Game> {
+  const out: Record<number, Game> = {};
+  for (const [id, g] of Object.entries(games)) out[Number(id)] = withoutRegionPrices(g);
+  return out;
+}
 // enrichMetacritic and enrichLowestPrice both run as independent fire-and-forget background
 // passes after the main wishlist load, each tracking its own "current" snapshot starting from the
 // same `loaded` base. Applying either one's result with a plain setWlGames(cur) would wholesale-

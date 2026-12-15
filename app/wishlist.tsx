@@ -9,6 +9,7 @@ import {
   sortItems,
   prioritizeAchievementOrder,
   mergeGamesInto,
+  stripRegionPrices,
   countBy,
   computeGenreXp,
   computeGenreBreakdown,
@@ -153,14 +154,13 @@ export default function Wishlist() {
       // keeping dead data around).
       localStorage.removeItem(WISHLIST_CACHE_KEY);
     } catch {}
-    // The ITAD low is a number in the OLD region's currency. /api/games never returns it, so a
-    // per-game merge would carry it over onto the new region's prices and compare e.g. a won low
-    // against a dollar price - strip it and let enrichLowestPrice re-ask under the new region.
-    const stripped: Record<number, Game> = {};
-    for (const [id, g] of Object.entries(wlGames)) {
-      stripped[Number(id)] = { ...g, lowestPrice: undefined, lowestPriceCheckedForEnd: undefined };
-    }
+    // Every price field is in the OLD region's currency. Keeping them until the reload replaces
+    // them isn't enough: a chunk that fails or a game the new region doesn't sell would keep the
+    // old currency, and the next cache write would stamp it with the new region. The library
+    // shows no prices, but a poll made from it copies the price text, so it's blanked too.
+    const stripped = stripRegionPrices(wlGames);
     setWlGames(stripped);
+    setLibGames((prev) => stripRegionPrices(prev));
     setOpenPanel(null);
     // Restarting the load also retires one still running under the old region, so its late
     // old-currency results can't land in the list.
@@ -534,8 +534,8 @@ export default function Wishlist() {
       const wl = JSON.parse(localStorage.getItem(WISHLIST_CACHE_KEY) ?? "null");
       if (!savedId && wl?.steamId) setSteamId(wl.steamId);
       // A cache written before regions existed has no `country` and was necessarily KR. Prices in
-      // it are only usable for the same region - the library cache isn't checked, since nothing
-      // in the library view displays a price.
+      // it are only usable for the same region. The library cache is kept across a region change
+      // (its names, images and playtime don't depend on it) with its prices blanked instead.
       const wlCacheValid =
         wl?.version === CACHE_VERSION &&
         Array.isArray(wl?.items) &&
@@ -551,7 +551,12 @@ export default function Wishlist() {
       if (libCacheValid) {
         setLibItems(lib.items);
         setLibProgress({ done: lib.items.length, total: lib.items.length });
-        if (lib.games) setLibGames(lib.games);
+        if (lib.games)
+          setLibGames(
+            (lib.country ?? DEFAULT_COUNTRY) === savedCountry
+              ? lib.games
+              : stripRegionPrices(lib.games),
+          );
       }
       hydrateFromStorage();
       // Item/game caches are already restored above; only the profile still needs a fresh fetch to
