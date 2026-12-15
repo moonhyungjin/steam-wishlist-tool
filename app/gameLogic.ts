@@ -493,3 +493,17 @@ export function refreshStatus(
           : `${Math.floor(min / (60 * 24))}일 전 갱신`;
   return { stale: ms >= staleMs, label };
 }
+
+// How many of `items` have each value of one per-game map (a missing entry counts as `fallback`).
+// Every key in `keys` is present in the result, so a zero still shows as 0.
+export function countBy<V extends string | number>(
+  items: Item[],
+  keys: readonly (V | "none")[],
+  map: Record<number, V>,
+  fallback: V | "none" = "none",
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const k of keys) counts[String(k)] = 0;
+  for (const item of items) counts[String(map[item.appid] ?? fallback)]++;
+  return counts;
+}

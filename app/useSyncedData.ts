@@ -401,11 +401,17 @@ export function useSyncedData(steamId: string) {
       if (!id || Date.now() - lastPullAtRef.current < REFOCUS_PULL_MS) return;
       syncFromServerRef.current(id);
     }
+    // Ops a dropped connection left unsent go up as soon as it's back, not at the next edit/pull.
+    function onOnline() {
+      void queueRef.current?.queue.flush();
+    }
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
+    window.addEventListener("online", onOnline);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
+      window.removeEventListener("online", onOnline);
     };
   }, []);
 
@@ -433,6 +439,9 @@ export function useSyncedData(steamId: string) {
     resetPerAccountStateIfIdChanged,
     syncFromServer,
     updateAchievements,
+    // The map as of right now (refs are committed inline), for async passes started from a stale
+    // render - e.g. a load kicked off right after an account switch or a server pull.
+    currentAchievements: () => achievementMapRef.current,
     activeSyncIdRef,
   };
 }

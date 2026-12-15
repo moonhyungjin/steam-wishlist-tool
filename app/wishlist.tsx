@@ -2,20 +2,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Grid, List } from "react-window";
 import { DEFAULT_COUNTRY, isSupportedCountry } from "./countries";
-import {
-  type Item,
-  type View,
-  type Profile,
-  type Game,
-  type AchievementInfo,
-  type ToolbarPanel,
-} from "./types";
+import { type Item, type View, type Profile, type Game, type ToolbarPanel } from "./types";
 import {
   lowestPriceStatus,
   genreLevelInfo,
   sortItems,
   prioritizeAchievementOrder,
   mergeGamesInto,
+  countBy,
   computeGenreXp,
   computeGenreBreakdown,
   computeGenreTaste,
@@ -89,6 +83,7 @@ export default function Wishlist() {
     resetPerAccountStateIfIdChanged,
     syncFromServer,
     updateAchievements,
+    currentAchievements,
     activeSyncIdRef,
   } = useSyncedData(steamId);
   // How the "Steam으로 로그인" round trip that brought the user back here went (see app/steamLink.ts).
@@ -167,7 +162,9 @@ export default function Wishlist() {
     }
     setWlGames(stripped);
     setOpenPanel(null);
-    if (wlItems.length > 0) loadWishlistWith(stripped);
+    // Restarting the load also retires one still running under the old region, so its late
+    // old-currency results can't land in the list.
+    if (wlItems.length > 0 || wlLoading) loadWishlistWith(stripped);
   }
   const moreActionsWrapRef = useRef<HTMLDivElement>(null);
   // Plain controlled dropdown instead of the native popover API used elsewhere (statusPopover/
@@ -272,46 +269,27 @@ export default function Wishlist() {
     starFilter,
     platformFilter,
   } = filters;
-  const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      playing: 0,
-      completed: 0,
-      incomplete: 0,
-      dropped: 0,
-      excluded: 0,
-      none: 0,
-    };
-    for (const item of combinedLibItems) {
-      const s = statusMap[item.appid];
-      counts[s ?? "none"]++;
-    }
-    return counts;
-  }, [combinedLibItems, statusMap]);
-  const ratingCounts = useMemo(() => {
-    const counts: Record<string, number> = { like: 0, dislike: 0, none: 0 };
-    for (const item of combinedLibItems) {
-      const r = ratingMap[item.appid];
-      counts[r ?? "none"]++;
-    }
-    return counts;
-  }, [combinedLibItems, ratingMap]);
-  const starCounts = useMemo(() => {
-    const counts: Record<string, number> = { none: 0 };
-    for (const v of STAR_VALUES) counts[v] = 0;
-    for (const item of combinedLibItems) {
-      const s = starMap[item.appid];
-      counts[s ?? "none"]++;
-    }
-    return counts;
-  }, [combinedLibItems, starMap]);
-  const platformCounts = useMemo(() => {
-    const counts: Record<string, number> = { steam: 0, epic: 0, stove: 0, other: 0 };
-    for (const item of combinedLibItems) {
-      const p = manualPlatform[item.appid] ?? "steam";
-      counts[p]++;
-    }
-    return counts;
-  }, [combinedLibItems, manualPlatform]);
+  const statusCounts = useMemo(
+    () =>
+      countBy(
+        combinedLibItems,
+        ["playing", "completed", "incomplete", "dropped", "excluded", "none"],
+        statusMap,
+      ),
+    [combinedLibItems, statusMap],
+  );
+  const ratingCounts = useMemo(
+    () => countBy(combinedLibItems, ["like", "dislike", "none"], ratingMap),
+    [combinedLibItems, ratingMap],
+  );
+  const starCounts = useMemo(
+    () => countBy(combinedLibItems, [...STAR_VALUES, "none"], starMap),
+    [combinedLibItems, starMap],
+  );
+  const platformCounts = useMemo(
+    () => countBy(combinedLibItems, ["steam", "epic", "stove", "other"], manualPlatform, "steam"),
+    [combinedLibItems, manualPlatform],
+  );
   const koreanCounts = useMemo(() => {
     const counts = { supported: 0, unsupported: 0 };
     for (const item of wlItems) {
@@ -336,20 +314,14 @@ export default function Wishlist() {
   const [checkingAchievements, setCheckingAchievements] = useState<Set<number>>(() => new Set());
   // Lets a single row jump the queue instead of waiting for its turn in the slow background pass.
   async function checkOneAchievement(appid: number) {
-    if (checkingAchievements.has(appid) || !steamId.trim()) return;
+    // The account whose maps are on screen - not the id field, which may hold an unloaded edit.
+    const id = activeSyncIdRef.current;
+    if (checkingAchievements.has(appid) || !id) return;
     setCheckingAchievements((prev) => new Set(prev).add(appid));
     try {
-      const r = await fetch(
-        `/api/achievements?steamid=${encodeURIComponent(steamId.trim())}&appids=${appid}`,
-      );
-      const d = await r.json();
-      if (r.ok && d.achievements) {
-        const updates: Record<number, AchievementInfo | null> = {};
-        for (const [id, info] of Object.entries(d.achievements)) {
-          updates[Number(id)] = info as AchievementInfo | null;
-        }
-        updateAchievements(updates);
-      }
+      await enrichAchievements([appid], id, {}, (updates) => {
+        if (activeSyncIdRef.current === id) updateAchievements(updates);
+      });
     } catch {
     } finally {
       setCheckingAchievements((prev) => {
@@ -599,12 +571,7 @@ export default function Wishlist() {
       // instead of treating the cached account's leftover data as unowned.
       if (restoredId) activeSyncIdRef.current = restoredId;
       if (restoredId) {
-        fetch(`/api/profile?steamid=${encodeURIComponent(restoredId)}`)
-          .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
-          .then(({ ok, d }) => {
-            if (ok && d.profile) setProfile(d.profile);
-          })
-          .catch(() => {});
+        fetchProfile(restoredId, () => activeSyncIdRef.current === restoredId, false);
         // Pulls in whatever another device already synced, on top of the localStorage restore
         // above - lets status/rating/achievements show up here without re-fetching the library.
         syncFromServer(restoredId);
@@ -656,24 +623,62 @@ export default function Wishlist() {
       );
     } catch {}
   }
-  const lastWlPersistAt = useRef(0);
-  const lastLibPersistAt = useRef(0);
-  function persistWishlistThrottled(itemsValue: Item[], gamesValue: Record<number, Game>) {
-    const now = Date.now();
-    if (now - lastWlPersistAt.current < 1500) return;
-    lastWlPersistAt.current = now;
-    persistTo(WISHLIST_CACHE_KEY, steamId, itemsValue, gamesValue);
-  }
-  function persistLibraryThrottled(itemsValue: Item[], gamesValue: Record<number, Game>) {
+  // Progress callbacks fire per chunk; writing the whole cache blob that often is wasted work.
+  const lastPersistAt = useRef<Record<string, number>>({});
+  function persistThrottled(
+    cacheKey: string,
+    id: string,
+    itemsValue: Item[],
+    gamesValue: Record<number, Game>,
+  ) {
     // Event-handler-only helper, never called during render - the compiler's reachability
     // analysis has previously mis-flagged this once enough other code is added to this component
     // (not reproducible in isolation, and reactCompiler isn't even enabled in next.config, so no
     // build/runtime effect either way) - re-add an eslint-disable-next-line react-hooks/purity
     // here if it resurfaces.
     const now = Date.now();
-    if (now - lastLibPersistAt.current < 1500) return;
-    lastLibPersistAt.current = now;
-    persistTo(LIBRARY_CACHE_KEY, steamId, itemsValue, gamesValue);
+    if (now - (lastPersistAt.current[cacheKey] ?? 0) < 1500) return;
+    lastPersistAt.current[cacheKey] = now;
+    persistTo(cacheKey, id, itemsValue, gamesValue);
+  }
+  // Each load gets a generation; a later load of the same list, or any load for a different
+  // account, makes it stale, and a stale load's background passes stop writing state (otherwise
+  // account A's slow enrichment would keep landing in account B's list).
+  const loadGen = useRef({ id: "", wishlist: 0, library: 0 });
+  function beginLoad(kind: "wishlist" | "library", id: string): () => boolean {
+    const g = loadGen.current;
+    if (g.id !== id) {
+      g.id = id;
+      g.wishlist++;
+      g.library++;
+    } else g[kind]++;
+    const mine = g[kind];
+    return () => loadGen.current[kind] === mine && loadGen.current.id === id;
+  }
+  // The profile card is a nice-to-have: fire-and-forget, never something a load waits on.
+  function fetchProfile(id: string, live: () => boolean, reportErrors: boolean) {
+    if (reportErrors) {
+      setProfileError("");
+      setProfileLoading(true);
+    }
+    fetch(`/api/profile?steamid=${encodeURIComponent(id)}`)
+      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => {
+        if (!live()) return;
+        if (ok && d.profile) setProfile(d.profile);
+        else if (reportErrors) {
+          setProfile(null);
+          setProfileError(d.error ?? "프로필을 가져오지 못했습니다. Steam ID64를 확인하세요.");
+        }
+      })
+      .catch(() => {
+        if (!live() || !reportErrors) return;
+        setProfile(null);
+        setProfileError("프로필을 가져오지 못했습니다. 네트워크 상태를 확인하세요.");
+      })
+      .finally(() => {
+        if (reportErrors && live()) setProfileLoading(false);
+      });
   }
   // Zero-arg on purpose: this is passed straight to onClick handlers, which would otherwise hand
   // the click event in as `gamesOverride`. Region changes call loadWishlistWith directly instead.
@@ -696,23 +701,15 @@ export default function Wishlist() {
         localStorage.removeItem(WISHLIST_CACHE_KEY);
       }
     } catch {}
-    // Fire-and-forget, same as the library tab's profile fetch - no user-entered key needed here,
-    // the server falls back to its own STEAM_API_KEY env var for this lookup.
-    setProfileError("");
-    setProfileLoading(true);
-    fetch(`/api/profile?steamid=${encodeURIComponent(id)}`)
-      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
-      .then(({ ok, d }) => {
-        if (ok && d.profile) setProfile(d.profile);
-      })
-      .catch(() => {})
-      .finally(() => setProfileLoading(false));
+    const live = beginLoad("wishlist", id);
+    fetchProfile(id, live, false);
     setWlLoading(true);
     setWlError("");
     try {
       const r = await fetch(`/api/wishlist?steamid=${encodeURIComponent(id)}`);
       const d = await r.json();
       if (!r.ok) throw new Error(d.error);
+      if (!live()) return;
       const list: Item[] = (d.items ?? []).map((x: { appid: number }) => ({ appid: x.appid }));
       setWlItems(list);
       setWlFetchedOnce(true);
@@ -730,43 +727,36 @@ export default function Wishlist() {
         appids,
         existing,
         (cur) => {
+          if (!live()) return;
           setWlGames(cur);
           setWlProgress({ done: Object.keys(cur).length, total: list.length });
-          persistWishlistThrottled(list, cur);
+          persistThrottled(WISHLIST_CACHE_KEY, id, list, cur);
         },
         true,
         countryRef.current,
       );
+      if (!live()) return;
       persistTo(WISHLIST_CACHE_KEY, id, list, loaded);
       markRefreshed("wishlist");
-      enrichMetacritic(appids, loaded, (cur) => {
+      const mergeLater = (cur: Record<number, Game>) => {
+        if (!live()) return;
         setWlGames((prev) => {
           const merged = mergeGamesInto(prev, cur);
-          persistWishlistThrottled(list, merged);
+          persistThrottled(WISHLIST_CACHE_KEY, id, list, merged);
           return merged;
         });
-      }).catch(() => {});
+      };
+      enrichMetacritic(appids, loaded, mergeLater).catch(() => {});
       // Scoped to currently-discounted games only - a full-price game's historical low isn't
       // "is this worth buying now" information the way it is for one that's actually on sale, and
       // checking every wishlist item (not just the ones a discount makes worth checking) was the
       // main thing driving unnecessary ITAD lookups through the shared cache.
       const discountedAppids = appids.filter((appid) => (loaded[appid]?.discountPercent ?? 0) > 0);
-      enrichLowestPrice(
-        discountedAppids,
-        loaded,
-        (cur) => {
-          setWlGames((prev) => {
-            const merged = mergeGamesInto(prev, cur);
-            persistWishlistThrottled(list, merged);
-            return merged;
-          });
-        },
-        countryRef.current,
-      ).catch(() => {});
+      enrichLowestPrice(discountedAppids, loaded, mergeLater, countryRef.current).catch(() => {});
     } catch (e) {
-      setWlError(e instanceof Error ? e.message : "알 수 없는 오류");
+      if (live()) setWlError(e instanceof Error ? e.message : "알 수 없는 오류");
     } finally {
-      setWlLoading(false);
+      if (live()) setWlLoading(false);
     }
   }
   async function loadLibrary() {
@@ -786,25 +776,8 @@ export default function Wishlist() {
         localStorage.removeItem(LIBRARY_CACHE_KEY);
       }
     } catch {}
-    // Fire-and-forget alongside the library fetch below - the profile card is a nice-to-have,
-    // not something the library load should wait on or fail because of.
-    setProfileError("");
-    setProfileLoading(true);
-    fetch(`/api/profile?steamid=${encodeURIComponent(id)}`)
-      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
-      .then(({ ok, d }) => {
-        if (ok && d.profile) {
-          setProfile(d.profile);
-        } else {
-          setProfile(null);
-          setProfileError(d.error ?? "프로필을 가져오지 못했습니다. Steam ID64를 확인하세요.");
-        }
-      })
-      .catch(() => {
-        setProfile(null);
-        setProfileError("프로필을 가져오지 못했습니다. 네트워크 상태를 확인하세요.");
-      })
-      .finally(() => setProfileLoading(false));
+    const live = beginLoad("library", id);
+    fetchProfile(id, live, true);
     syncFromServer(id);
     setLibLoading(true);
     setLibError("");
@@ -813,6 +786,7 @@ export default function Wishlist() {
       const d = await r.json();
       if (!r.ok) throw new Error(d.error);
       if (d.error) throw new Error(d.error);
+      if (!live()) return;
       const list: Item[] = (d.items ?? []).map(
         (x: { appid: number; playtimeMinutes: number; lastPlayedTimestamp: number | null }) => ({
           appid: x.appid,
@@ -836,13 +810,15 @@ export default function Wishlist() {
         appids,
         existing,
         (cur) => {
+          if (!live()) return;
           setLibGames(cur);
           setLibProgress({ done: Object.keys(cur).length, total: list.length });
-          persistLibraryThrottled(list, cur);
+          persistThrottled(LIBRARY_CACHE_KEY, id, list, cur);
         },
         true,
         countryRef.current,
       );
+      if (!live()) return;
       persistTo(LIBRARY_CACHE_KEY, id, list, loaded);
       markRefreshed("library");
       // Library doesn't show or sort by metacritic/review anywhere, so there's nothing to spend
@@ -872,13 +848,19 @@ export default function Wishlist() {
           .slice(0, ACHIEVEMENT_REFRESH_RECENT_COUNT)
           .map((x) => x.appid),
       );
-      enrichAchievements(achievementOrder, id, achievementMap, updateAchievements, recentIds).catch(
-        () => {},
-      );
+      enrichAchievements(
+        achievementOrder,
+        id,
+        currentAchievements(),
+        (updates) => {
+          if (live()) updateAchievements(updates);
+        },
+        recentIds,
+      ).catch(() => {});
     } catch (e) {
-      setLibError(e instanceof Error ? e.message : "알 수 없는 오류");
+      if (live()) setLibError(e instanceof Error ? e.message : "알 수 없는 오류");
     } finally {
-      setLibLoading(false);
+      if (live()) setLibLoading(false);
     }
   }
   const loadActive = view === "wishlist" ? loadWishlist : loadLibrary;
