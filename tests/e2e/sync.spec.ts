@@ -116,3 +116,45 @@ test("removing a manual game deletes it (and its star) on the server", async ({ 
   expect(server.maps.manualPlatform).toEqual({});
   expect(server.maps.starMap).toEqual({ 1: 3 });
 });
+
+// Account A's slow achievement pass must not land in account B once the user has switched: its
+// late answer used to go through updateAchievements into whichever account was active by then.
+test("a late achievement answer for the previous account is dropped after switching accounts", async ({
+  page,
+}) => {
+  const B = "76561198000000001";
+  await mockApis(page, games);
+  await mockLibrary(page, [1, 2, 3]);
+  let releaseA: () => void = () => {};
+  const aHeld = new Promise<void>((r) => (releaseA = r));
+  await page.route("**/api/achievements**", async (r) => {
+    const id = new URL(r.request().url()).searchParams.get("steamid");
+    if (id === STEAM_ID) await aHeld;
+    const json =
+      id === STEAM_ID
+        ? { achievements: { 1: { achieved: 5, total: 10, percent: 50 } } }
+        : { achievements: {} };
+    return r.fulfill({ json }).catch(() => {});
+  });
+  const posted: { steamId: string; ops: SyncOp[] }[] = [];
+  await page.route("**/api/sync**", (r) => {
+    if (r.request().method() === "GET")
+      return r.fulfill({ json: { configured: true, linked: true, exists: true } });
+    posted.push(r.request().postDataJSON());
+    return r.fulfill({ json: { ok: true, linked: true } });
+  });
+
+  await loadLibrary(page);
+  await expect(row(page, "Alpha Game")).toBeVisible();
+  await page.getByRole("button", { name: "계정 변경" }).click();
+  await page.getByPlaceholder("Steam ID64").fill(B);
+  await page.getByRole("button", { name: "라이브러리 가져오기" }).click();
+  await expect(row(page, "Alpha Game")).toBeVisible();
+
+  releaseA();
+  await page.waitForTimeout(1000);
+  const leaked = posted.filter((p) => p.ops.some((o) => o.map === "achievementMap"));
+  expect(leaked).toEqual([]);
+  const stored = await page.evaluate(() => localStorage.getItem("library:achievements"));
+  expect(stored ?? "{}").not.toContain('"percent":50');
+});

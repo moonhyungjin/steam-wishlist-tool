@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   blankGame,
+  countBy,
   compareByKey,
   computeGenreBreakdown,
   computeGenreTaste,
@@ -377,5 +378,20 @@ describe("refreshStatus (daily refresh nudge)", () => {
   });
   it("never reports a negative age if the clock moved backwards", () => {
     expect(refreshStatus(now + 5000, now, DAY)).toEqual({ stale: false, label: "방금 갱신" });
+  });
+});
+
+describe("countBy", () => {
+  const items = [{ appid: 1 }, { appid: 2 }, { appid: 3 }];
+  it("counts each value, missing entries as the fallback, and keeps zero keys", () => {
+    expect(countBy(items, ["like", "dislike", "none"], { 1: "like", 3: "like" })).toEqual({
+      like: 2,
+      dislike: 0,
+      none: 1,
+    });
+    expect(countBy(items, ["steam", "epic"], { 2: "epic" }, "steam")).toEqual({
+      steam: 2,
+      epic: 1,
+    });
   });
 });
