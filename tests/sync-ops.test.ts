@@ -67,7 +67,7 @@ const makeQueue = (server: ReturnType<typeof fakeServer>, onLocked = () => {}) =
     (s) => void persisted.push([...s.ops]),
     onLocked,
     undefined,
-    (ops) => conflicted.push(...ops),
+    (ops) => void conflicted.push(...ops),
   );
   return { q, persisted, conflicted };
 };
@@ -387,7 +387,7 @@ describe("SyncQueue with conflicts", () => {
       () => {},
       () => {},
       { ops, paused: false },
-      (o) => conflicted.push(...o),
+      (o) => void conflicted.push(...o),
     );
     void q.flush();
     expect(server.received[0]).toHaveLength(MAX_OPS_PER_REQUEST - 1);
@@ -490,7 +490,7 @@ describe("SyncQueue request size", () => {
       () => {},
       () => {},
       { ops: [...bigGame(-1, 1), was(set(5, "playing"))], paused: false },
-      (o) => conflicted.push(...o),
+      (o) => void conflicted.push(...o),
     );
     void q.flush();
     // both actions together, then smaller and smaller until the game goes alone
@@ -502,6 +502,103 @@ describe("SyncQueue request size", () => {
     await server.land();
     expect(server.maps.statusMap).toEqual({ 5: "playing" });
     expect(q.size).toBe(0);
+  });
+});
+
+describe("SyncQueue: refused ops leave the queue only once they're kept", () => {
+  // A queue whose conflict list answers as the test says: true (stored), false (storage full) or
+  // a promise that never settles (the page closes while waiting for the conflict lock).
+  function keeping(server: ReturnType<typeof fakeServer>, answer: () => unknown) {
+    const persisted: SyncOp[][] = [];
+    const offered: SyncOp[][] = [];
+    const q = new SyncQueue(
+      (ops) => server.send(ops),
+      (s) => void persisted.push([...s.ops]),
+      () => {},
+      undefined,
+      (ops) => {
+        offered.push(ops);
+        return answer() as boolean | Promise<boolean>;
+      },
+    );
+    return { q, persisted, offered };
+  }
+  const conflictingServer = () => {
+    const server = fakeServer();
+    server.maps = applyOps(emptyMaps(), [set(1, "completed")]); // another device changed it
+    return server;
+  };
+  const stale = was(set(1, "dropped"), "playing");
+
+  it("a conflict list that can't be written keeps the op queued (and stored), sent again later", async () => {
+    const server = conflictingServer();
+    let ok = false;
+    const { q, persisted, offered } = keeping(server, () => ok);
+    q.enqueue([stale, was(set(2, 4, "starMap"))]);
+    await server.land();
+    expect(server.maps.starMap).toEqual({ 2: 4 }); // the rest went through
+    expect(persisted.at(-1)).toEqual([stale]); // the refused op is still saved
+    expect(server.inFlight).toBe(0); // and not resent in a loop
+    // later: the next flush resends it along with what came after, and this time it's kept
+    ok = true;
+    q.enqueue([was(set(3, "playing"))]);
+    expect(server.received.at(-1)).toEqual([stale, was(set(3, "playing"))]);
+    await server.land();
+    expect(offered).toHaveLength(2);
+    expect(server.maps.statusMap).toEqual({ 1: "completed", 3: "playing" });
+    expect(q.size).toBe(0);
+  });
+
+  it("closing the page while the conflict is being kept loses nothing: it's still in the saved queue", async () => {
+    const server = conflictingServer();
+    const { q, persisted } = keeping(server, () => new Promise(() => {}));
+    q.enqueue([stale]);
+    await server.land();
+    expect(persisted.at(-1)).toEqual([stale]);
+    expect(q.size).toBe(1);
+  });
+
+  it("one refused op that can't be kept doesn't hold back the others", async () => {
+    const server = conflictingServer();
+    const { q } = keeping(server, () => false);
+    q.enqueue([stale]);
+    await server.land();
+    for (let i = 0; i < 3; i++) {
+      q.enqueue([was(set(10 + i, 3, "starMap"))]);
+      await server.land();
+    }
+    expect(server.maps.starMap).toEqual({ 10: 3, 11: 3, 12: 3 });
+    expect(q.opsSince(Infinity)).toEqual([stale]);
+  });
+
+  it("a too-large action that can't be kept goes behind the rest instead of blocking it", async () => {
+    const server = fakeServer();
+    const persisted: SyncOp[][] = [];
+    const game = { appid: -1, name: "x" };
+    const big = [
+      { ...was(set(-1, game, "manualGames")), grp: 1 },
+      { ...was(set(-1, "epic", "manualPlatform")), grp: 1 },
+    ];
+    const q = new SyncQueue(
+      (o) => server.send(o),
+      (s) => void persisted.push([...s.ops]),
+      () => {},
+      { ops: [...big], paused: false },
+      () => false,
+    );
+    void q.flush();
+    await server.land("tooLarge");
+    expect(server.inFlight).toBe(0); // stopped, no loop
+    q.enqueue([was(set(5, "playing"))]);
+    // whatever goes out together with the game is refused for size, and split off from it
+    let requests = 0;
+    while (server.inFlight) {
+      const req = server.received.at(-1)!;
+      await server.land(req.some((o) => o.map === "manualGames") ? "tooLarge" : "ok");
+      expect(++requests).toBeLessThan(40); // bounded: the size cap halves each time
+    }
+    expect(server.maps.statusMap).toEqual({ 5: "playing" });
+    expect(persisted.at(-1)).toEqual(big); // still saved, never dropped
   });
 });
 
