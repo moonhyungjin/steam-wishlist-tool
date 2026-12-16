@@ -132,7 +132,7 @@ const commands = {
   },
   // Stands in for the app's Lua scripts, picked by their text. incrInWindow: INCR, then a window
   // for a key without one. SEED_SCRIPT (sync route): skip if the marker exists, else write the
-  // (key, field, value) triples and set the marker - all at once, as Redis would.
+  // (index into KEYS, field, value) triples and set the marker - all at once, as Redis would.
   async eval(script: string, keys: string[], args: string[]) {
     // The sync route's checked write: (index into KEYS, field, had, text, action, new text) sixes.
     if (script.includes("'HGET'")) {
@@ -164,7 +164,8 @@ const commands = {
       return n;
     }
     if (store.has(keys[0])) return 0;
-    for (let i = 1; i < args.length; i += 3) hash(args[i]).set(args[i + 1], args[i + 2]);
+    for (let i = 1; i < args.length; i += 3)
+      hash(keys[Number(args[i]) - 1]).set(args[i + 1], args[i + 2]);
     store.set(keys[0], parse(args[0]));
     return 1;
   },

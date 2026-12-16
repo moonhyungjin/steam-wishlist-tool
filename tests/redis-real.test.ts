@@ -388,7 +388,22 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
         manualRemovedIds: [-2],
       };
       await r.util.getRedis()!.set(r.keys.syncLegacy(ID), legacy);
+      const from = adapter.log.length;
       const reads = await Promise.all(Array.from({ length: 8 }, () => get()));
+      // every hash the seed writes is declared in KEYS: marker first, then one per map, once each
+      const seeds = adapter.log
+        .slice(from)
+        .flatMap((e) => e.commands)
+        .filter((c) => c[0].toLowerCase() === "eval" && c[1].includes("EXISTS"));
+      expect(seeds.length).toBeGreaterThan(0);
+      for (const c of seeds)
+        expect(c.slice(3, 3 + Number(c[2]))).toEqual([
+          r.keys.syncMeta(ID),
+          r.keys.syncMap(ID, "statusMap"),
+          r.keys.syncMap(ID, "achievementMap"),
+          r.keys.syncMap(ID, "manualPlatform"),
+          r.keys.syncMap(ID, "manualGames"),
+        ]);
       for (const d of reads) {
         expect(d.statusMap).toEqual({ 1: "playing" });
         expect(d.achievementMap).toEqual({ 7: null });
