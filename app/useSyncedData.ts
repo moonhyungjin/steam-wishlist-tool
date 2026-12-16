@@ -34,6 +34,15 @@ import {
   type SyncOp,
 } from "./syncOps";
 import { tabQueues } from "./syncTabs";
+import {
+  dropConflictEntries,
+  dropUnchanged,
+  isConflictKey,
+  keepConflicts,
+  listConflicts,
+  withConflictLock,
+  type KeptConflict,
+} from "./syncConflicts";
 
 const STORAGE_KEYS: Record<SyncMapName, string> = {
   statusMap: STATUS_STORAGE_KEY,
@@ -44,23 +53,6 @@ const STORAGE_KEYS: Record<SyncMapName, string> = {
   manualGames: MANUAL_GAMES_STORAGE_KEY,
   manualPlaytime: MANUAL_PLAYTIME_STORAGE_KEY,
 };
-// Changes the server refused because the entry had changed elsewhere since this tab last saw it
-// (see decideOps). Kept here, one per entry, until the user re-applies or discards them.
-const conflictKey = (steamId: string) => `syncConflicts:${steamId}`;
-function readConflicts(steamId: string): SyncOp[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(conflictKey(steamId)) ?? "null");
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-function writeConflicts(steamId: string, ops: SyncOp[]) {
-  try {
-    if (ops.length) localStorage.setItem(conflictKey(steamId), JSON.stringify(ops));
-    else localStorage.removeItem(conflictKey(steamId));
-  } catch {}
-}
 // Adoption of closed tabs' queues also runs on this beat while the tab is in front.
 const ADOPT_INTERVAL_MS = 60_000;
 let groupSeq = 0;
@@ -87,8 +79,10 @@ export function useSyncedData(steamId: string) {
   // Changes this browser made while it wasn't linked, now that it is: how many are waiting for the
   // owner to decide whether they go up to the server (see applyHeldChanges / discardHeldChanges).
   const [heldChanges, setHeldChanges] = useState(0);
-  // How many of this account's changes the server refused as conflicts (see readConflicts).
-  const [conflictCount, setConflictCount] = useState(0);
+  // This account's changes the server refused as conflicts (see app/syncConflicts.ts), as the
+  // banner shows them: 다시 적용 / 버리기 act on exactly this list, as rendered - a conflict another
+  // tab adds while the user is deciding isn't swept up unseen.
+  const [conflicts, setConflicts] = useState<KeptConflict[]>([]);
   const [manualPlatform, setManualPlatform] = useState<Record<number, ManualPlatform>>({});
   const [manualGames, setManualGames] = useState<Record<number, Game>>({});
   const [manualPlaytime, setManualPlaytime] = useState<Record<number, number>>({});
@@ -210,15 +204,16 @@ export function useSyncedData(steamId: string) {
   }
   // Conflicted changes are kept for the user to decide on (auto-collected data isn't - the server's
   // copy of it is just as good), and the server's values are pulled to replace them on screen.
-  function onConflict(id: string, ops: SyncOp[]) {
-    const mine = ops.filter((o) => !o.auto);
-    if (mine.length) {
-      const byEntry = new Map(readConflicts(id).map((o) => [entryKey(o), o]));
-      for (const o of mine) byEntry.set(entryKey(o), o);
-      writeConflicts(id, [...byEntry.values()]);
-    }
+  function refreshConflicts(id: string) {
     if (!isActive(id)) return;
-    setConflictCount(readConflicts(id).length);
+    const kept = listConflicts(id);
+    setConflicts(kept);
+  }
+  async function onConflict(id: string, ops: SyncOp[]) {
+    const mine = ops.filter((o) => !o.auto);
+    if (mine.length) await withConflictLock(id, () => keepConflicts(id, mine));
+    if (!isActive(id)) return;
+    refreshConflicts(id);
     if (pullAfterConflictRef.current) return;
     pullAfterConflictRef.current = true;
     queueMicrotask(() => {
@@ -246,23 +241,20 @@ export function useSyncedData(steamId: string) {
     });
   }
   // Applies ops locally (state + localStorage, right away) and queues them for the server.
-  function change(ops: SyncOp[]) {
+  // Returns whether they're safely stored for sending (false: storage refused the queue - they
+  // still go up from memory, but wouldn't survive the tab closing first).
+  function change(ops: SyncOp[]): boolean {
     const id = activeSyncIdRef.current ?? steamId.trim();
     const based = withBases(ops);
     const next = applyOps(currentMaps(), ops);
     for (const map of new Set(ops.map((o) => o.map))) commit(map, next[map]);
-    if (!isSteamId64(id)) return;
-    // A fresh edit of an entry supersedes a conflicted one still waiting for a decision.
-    const stale = readConflicts(id);
-    if (stale.length) {
-      const touched = new Set(based.filter((o) => !o.auto).map(entryKey));
-      const left = stale.filter((o) => !touched.has(entryKey(o)));
-      if (left.length !== stale.length) {
-        writeConflicts(id, left);
-        setConflictCount(left.length);
-      }
-    }
-    queueFor(id).enqueue(based);
+    if (!isSteamId64(id)) return true;
+    const stored = queueFor(id).enqueue(based);
+    // A fresh edit of an entry supersedes a conflicted one still waiting for a decision - once the
+    // edit itself is stored, so the user's change always exists in at least one place.
+    if (stored && dropConflictEntries(id, based.filter((o) => !o.auto).map(entryKey)))
+      refreshConflicts(id);
+    return stored;
   }
   const setOrDel = (map: SyncMapName, appid: number, value: unknown): SyncOp =>
     value == null ? { map, appid, op: "del" } : { map, appid, op: "set", value };
@@ -327,9 +319,10 @@ export function useSyncedData(steamId: string) {
       // The previous account's queue keeps its unsent ops and goes on sending them; held ones stay
       // saved under that account and are replayed over its server copy when it's opened again.
       setHeldChanges(0);
-      setConflictCount(readConflicts(id).length);
     }
     activeSyncIdRef.current = id;
+    // This account's own conflicts - each account's are stored apart.
+    refreshConflicts(id);
   }
 
   // Before per-entry sync, manual-game deletions were remembered in a local tombstone list so a
@@ -375,7 +368,7 @@ export function useSyncedData(steamId: string) {
         if (!d.configured) return;
         // Switched accounts while this was in flight - it's the previous account's record.
         if (activeSyncIdRef.current !== null && activeSyncIdRef.current !== id) return;
-        setConflictCount(readConflicts(id).length);
+        refreshConflicts(id);
         setSyncLink(d.linked === true ? "linked" : d.linked === false ? "locked" : "unclaimed");
         const canWrite = d.linked !== false;
         if (!canWrite) queue.pause();
@@ -450,29 +443,40 @@ export function useSyncedData(steamId: string) {
   }
   // Conflicted changes: re-applied on top of what the server has now (each change, or each group
   // of changes made together, as a new edit), or dropped.
-  function applyConflicts() {
+  // A conflict leaves the store only through change(), i.e. once its re-applied edit is stored
+  // in this tab's queue; one whose edit couldn't be stored stays for another try. Runs under the
+  // account's conflict lock, so another tab adding a conflict meanwhile waits for it; and only on
+  // the conflicts the banner showed, still as they were (another tab may have replaced one).
+  async function applyConflicts() {
     const id = activeSyncIdRef.current;
     if (!id) return;
-    const ops = readConflicts(id);
-    writeConflicts(id, []);
-    setConflictCount(0);
-    const groups = new Map<string, SyncOp[]>();
-    ops.forEach((o, i) => {
-      const k = o.grp !== undefined ? `g${o.grp}` : `o${i}`;
-      const plain = { ...o };
-      delete plain.had;
-      delete plain.prev;
-      delete plain.grp;
-      delete plain.auto;
-      groups.set(k, [...(groups.get(k) ?? []), plain]);
+    const shown = conflicts;
+    await withConflictLock(id, () => {
+      const now = new Map(listConflicts(id).map((c) => [c.key, c.raw]));
+      const groups = new Map<string, SyncOp[]>();
+      shown
+        .filter((c) => now.get(c.key) === c.raw)
+        .forEach(({ op }, i) => {
+          const k = op.grp !== undefined ? `g${op.grp}` : `o${i}`;
+          const plain = { ...op };
+          delete plain.had;
+          delete plain.prev;
+          delete plain.grp;
+          delete plain.auto;
+          groups.set(k, [...(groups.get(k) ?? []), plain]);
+        });
+      for (const group of groups.values()) change(group);
     });
-    for (const group of groups.values()) change(group);
+    refreshConflicts(id);
   }
-  function discardConflicts() {
+  // Drops only the conflicts the banner was showing, and only as they were then: one another tab
+  // added or replaced since is new to the user, so it stays.
+  async function discardConflicts() {
     const id = activeSyncIdRef.current;
     if (!id) return;
-    writeConflicts(id, []);
-    setConflictCount(0);
+    const shown = conflicts;
+    await withConflictLock(id, () => dropUnchanged(shown));
+    refreshConflicts(id);
     syncFromServer(id);
   }
   // Adopts another device's sync code for the current account, then re-pulls its record. Changes
@@ -494,9 +498,11 @@ export function useSyncedData(steamId: string) {
   // Another device (or tab) may have changed things while this tab sat in the background.
   const syncFromServerRef = useRef(syncFromServer);
   const adoptClosedTabsRef = useRef(adoptClosedTabs);
+  const refreshConflictsRef = useRef(refreshConflicts);
   useEffect(() => {
     syncFromServerRef.current = syncFromServer;
     adoptClosedTabsRef.current = adoptClosedTabs;
+    refreshConflictsRef.current = refreshConflicts;
   });
   useEffect(() => {
     // A tab closed since the last look may have left ops unsent.
@@ -510,6 +516,11 @@ export function useSyncedData(steamId: string) {
       const id = activeSyncIdRef.current;
       if (!id || Date.now() - lastPullAtRef.current < REFOCUS_PULL_MS) return;
       syncFromServerRef.current(id);
+    }
+    // Another tab added or resolved a conflict: keep this tab's banner in step.
+    function onStorage(e: StorageEvent) {
+      const id = activeSyncIdRef.current;
+      if (id && isConflictKey(e.key)) refreshConflictsRef.current(id);
     }
     // Ops a dropped connection left unsent go up as soon as it's back, not at the next edit/pull.
     function onOnline() {
@@ -528,12 +539,14 @@ export function useSyncedData(steamId: string) {
     window.addEventListener("focus", onVisible);
     window.addEventListener("online", onOnline);
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("storage", onStorage);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("storage", onStorage);
     };
   }, []);
 
@@ -543,7 +556,7 @@ export function useSyncedData(steamId: string) {
     heldChanges,
     applyHeldChanges,
     discardHeldChanges,
-    conflictCount,
+    conflictCount: conflicts.length,
     applyConflicts,
     discardConflicts,
     startSteamLogin,

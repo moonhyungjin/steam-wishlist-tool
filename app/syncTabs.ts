@@ -113,22 +113,30 @@ export class TabQueues {
     return s ? { ops: s.ops, paused: s.paused, sent: s.sent } : { ops: [], paused: false };
   }
 
-  save(steamId: string, state: QueueState) {
+  // Returns whether the state is in storage now (not merely buffered until the lock is held).
+  save(steamId: string, state: QueueState): boolean {
     this.last.set(steamId, state);
     const key = this.keyFor(steamId);
     const adopted = [...(this.adopted.get(steamId) ?? [])];
     const stored: Stored = adopted.length ? { ...state, adopted } : state;
-    if (!this.owned) this.unsaved.set(key, stored);
-    else this.write(key, stored);
+    if (!this.owned) {
+      this.unsaved.set(key, stored);
+      return false;
+    }
+    return this.write(key, stored);
   }
 
-  private write(key: string, stored: Stored) {
+  private write(key: string, stored: Stored): boolean {
     const storage = env.storage();
+    if (!storage) return false;
     try {
       if (stored.ops.length || stored.paused || stored.adopted?.length)
-        storage?.setItem(key, JSON.stringify(stored));
-      else storage?.removeItem(key);
-    } catch {}
+        storage.setItem(key, JSON.stringify(stored));
+      else storage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // Hands every orphaned queue of the account to `absorb` (which must save it into this tab's own

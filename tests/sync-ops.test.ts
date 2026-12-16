@@ -63,7 +63,7 @@ const makeQueue = (server: ReturnType<typeof fakeServer>, onLocked = () => {}) =
   const conflicted: SyncOp[] = [];
   const q = new SyncQueue(
     (ops) => server.send(ops),
-    (s) => persisted.push([...s.ops]),
+    (s) => void persisted.push([...s.ops]),
     onLocked,
     undefined,
     (ops) => conflicted.push(...ops),
