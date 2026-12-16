@@ -2499,6 +2499,45 @@ a.pollBarBtn {
   background: rgba(47, 158, 107, 0.14);
   color: var(--good);
 }
+/* Account form: "Steam으로 로그인해서 불러오기" under 가져오기, for when the ID isn't known. */
+.signInDivider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: 12px;
+  color: var(--muted);
+}
+.signInDivider::before,
+.signInDivider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.steamSignInBtn {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--text);
+}
+.steamSignInBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.signInHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+}
+/* In the narrow sidebar: text beside the ✕, not above it. */
+.syncBanner.signInNotice {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  margin-top: var(--space-sm);
+}
+.signInNotice .syncBannerText {
+  flex: 1 1 auto;
+}
 /* Sync panel: "코드로 연결", folded away under the Steam sign-in. */
 .syncMore {
   margin-top: var(--space-sm);

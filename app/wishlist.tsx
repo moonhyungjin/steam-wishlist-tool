@@ -52,7 +52,14 @@ import { CardCell } from "./components/CardCell";
 import { CountryPanel } from "./components/CountryPanel";
 import { SyncPanel } from "./components/SyncPanel";
 import { SyncBanner } from "./components/SyncBanner";
-import { rememberSteamLinkReturn, takeSteamLinkReturn, type SteamLinkResult } from "./steamLink";
+import {
+  STEAM_LINK_MESSAGES,
+  confirmSteamSignIn,
+  rememberSteamLinkReturn,
+  startSteamSignIn,
+  takeSteamLinkReturn,
+  type SteamLinkResult,
+} from "./steamLink";
 import { MyPollsPanel } from "./components/MyPollsPanel";
 import { ManualAddPanel } from "./components/ManualAddPanel";
 import { enrichGames, enrichMetacritic, enrichLowestPrice, enrichAchievements } from "./enrich";
@@ -98,6 +105,23 @@ export default function Wishlist() {
     const id = steamId.trim();
     rememberSteamLinkReturn(id, view);
     return startSteamLogin(id);
+  }
+  // "Steam으로 로그인" next to the ID field: signs in without naming an account, and on the way
+  // back (once the server confirms the sign-in) opens the account Steam confirmed - see
+  // app/steamLink.ts. signInNotice is how that went, shown under the account header.
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInNotice, setSignInNotice] = useState<{ tone: "ok" | "warn"; text: string } | null>(
+    null,
+  );
+  const [signedInId, setSignedInId] = useState<string | null>(null);
+  async function steamSignIn() {
+    setSignInNotice(null);
+    setSigningIn(true);
+    const err = await startSteamSignIn(view, rememberMe);
+    if (err) {
+      setSignInNotice({ tone: "warn", text: err });
+      setSigningIn(false);
+    }
   }
   // Everything tied to the previous account besides the synced maps - passed to
   // resetPerAccountStateIfIdChanged so the old avatar/name doesn't linger while the new profile loads.
@@ -529,11 +553,24 @@ export default function Wishlist() {
     try {
       // Back from Steam's sign-in page: reopen the account and tab it was started from.
       const linkReturn = takeSteamLinkReturn();
-      if (linkReturn) {
+      const signIn = linkReturn?.signIn;
+      if (signIn) {
+        setView(signIn.view);
+        setRememberMe(signIn.remember);
+        const sid = signIn.sid;
+        if (sid) {
+          setSignInNotice({ tone: "ok", text: "Steam 로그인을 확인하고 있어요…" });
+          void confirmSteamSignIn(sid, signIn.token).then((ok) =>
+            ok
+              ? setSignedInId(sid)
+              : setSignInNotice({ tone: "warn", text: STEAM_LINK_MESSAGES.fail }),
+          );
+        } else setSignInNotice({ tone: "warn", text: STEAM_LINK_MESSAGES[linkReturn.result] });
+      } else if (linkReturn) {
         setSteamLinkResult(linkReturn.result);
         if (linkReturn.view) setView(linkReturn.view);
       }
-      const startView = linkReturn?.view ?? view;
+      const startView = signIn?.view ?? linkReturn?.view ?? view;
       const savedId = localStorage.getItem(STEAM_ID_STORAGE_KEY);
       if (savedId) setSteamId(savedId);
       const savedCountryRaw = localStorage.getItem(COUNTRY_STORAGE_KEY);
@@ -598,6 +635,47 @@ export default function Wishlist() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
+  // Back from a sign-in that named no account, and the server confirmed it: open that account the
+  // way typing its id and pressing 가져오기 would (the per-account reset, the profile, the list and,
+  // on the library tab, the synced data). Another account's lists are cleared first rather than
+  // left behind on the other tab. Signing in as the account already open only refreshes its sync
+  // state, unless its list still has to be loaded.
+  useEffect(() => {
+    if (!signedInId) return;
+    const id = signedInId;
+    const prev = activeSyncIdRef.current;
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setSignedInId(null);
+    setSigningIn(false);
+    if (prev !== id) {
+      setWlItems([]);
+      setWlGames({});
+      setWlProgress({ done: 0, total: 0 });
+      setWlFetchedOnce(false);
+      setLibItems([]);
+      setLibGames({});
+      setLibProgress({ done: 0, total: 0 });
+      setLibFetchedOnce(false);
+      for (const key of [WISHLIST_CACHE_KEY, LIBRARY_CACHE_KEY])
+        try {
+          if (JSON.parse(localStorage.getItem(key) ?? "null")?.steamId !== id)
+            localStorage.removeItem(key);
+        } catch {}
+    }
+    setSteamId(id);
+    setEditingCreds(false);
+    if (prev === id && dataLoadedForView) syncFromServer(id);
+    else setNeedsAutoLoad(true);
+    setSignInNotice({
+      tone: "ok",
+      text:
+        prev && prev !== id
+          ? `Steam 로그인으로 확인한 계정(${id})으로 바꿨어요.`
+          : "Steam 로그인을 확인했어요. 바꾼 내용이 이 계정의 기록에 저장돼요.",
+    });
+    /* eslint-enable react-hooks/set-state-in-effect */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedInId]);
   // Fires the actual reload the mount effect above flagged as needed (steamId is still "" inside
   // that effect itself, since its own setSteamId call hasn't committed yet - this runs on the
   // render after, once steamId has a real value to load with). One-shot: clears the flag
@@ -912,6 +990,10 @@ export default function Wishlist() {
         profileLoading={profileLoading}
         ratingCounts={ratingCounts}
         rememberMe={rememberMe}
+        onSteamSignIn={steamSignIn}
+        signingIn={signingIn}
+        signInNotice={signInNotice}
+        onDismissSignInNotice={() => setSignInNotice(null)}
         setGenreTab={setGenreTab}
         setRememberMe={setRememberMe}
         setSteamId={setSteamId}

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { createHash } from "node:crypto";
 import { store, ttls } from "./redisMock";
 import { redisKeys } from "../app/redisKeys";
 
@@ -253,5 +254,111 @@ describe("/api/auth/steam start + callback", () => {
     store.set(redisKeys.steamLoginRate("8.8.8.8"), 500); // stuck: over the limit, no TTL
     expect((await startReq(A, ID, { "x-forwarded-for": "8.8.8.8" })).status).toBe(429);
     expect(ttls.get(redisKeys.steamLoginRate("8.8.8.8"))).toBe(600);
+  });
+
+  describe("signing in without naming an account (the button next to the ID field)", () => {
+    const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
+    const E = "e".repeat(64); // the token this browser already holds for ID
+    const O = "c".repeat(64); // ...and for OTHER_ID
+    const F = "f".repeat(64); // the fresh token minted for this sign-in
+    const signInReq = (body: object, token = F) =>
+      start(
+        new NextRequest(`${ORIGIN}/api/auth/steam/start`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: ORIGIN,
+            "sec-fetch-site": "same-origin",
+            "x-sync-token": token,
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    const cand = (steamId: string, token: string) => ({ steamId, tokenHash: hashToken(token) });
+    async function signIn(candidates: object[] | undefined, as: string) {
+      const res = await signInReq({ signIn: true, ...(candidates ? { candidates } : {}) });
+      expect(res.status).toBe(200);
+      const url = new URL((await res.json()).url);
+      const nonce = new URL(url.searchParams.get("openid.return_to")!).searchParams.get("n")!;
+      globalThis.fetch = steamSays(VALID);
+      return new URL((await finish(nonce, assertion({}, as, nonce))).headers.get("location")!);
+    }
+    const statusOf = async (id: string, token: string) =>
+      (
+        await syncGet(
+          new NextRequest(`${ORIGIN}/api/sync?steamid=${id}`, {
+            headers: { "x-sync-token": token },
+          }),
+        )
+      ).json();
+
+    it("a first visit: the fresh token is verified for the account Steam confirmed, named in sid", async () => {
+      const back = await signIn(undefined, ID);
+      expect(back.searchParams.get("steamLink")).toBe("ok");
+      expect(back.searchParams.get("sid")).toBe(ID);
+      expect(await statusOf(ID, F)).toMatchObject({ linked: true, verified: true });
+    });
+
+    it("an account this browser already used keeps its own token; the fresh one isn't linked", async () => {
+      expect((await write(E)).status).toBe(200); // claimed by this browser earlier
+      const back = await signIn([cand(OTHER_ID, O), cand(ID, E)], ID);
+      expect(back.searchParams.get("sid")).toBe(ID);
+      expect(await statusOf(ID, E)).toMatchObject({ linked: true, verified: true });
+      expect((await statusOf(ID, F)).linked).toBe(false);
+    });
+
+    it("another account's token is never used for the account signed in to", async () => {
+      // the page shows OTHER_ID (this browser holds O for it), but the Steam sign-in is ID's
+      const back = await signIn([cand(OTHER_ID, O)], ID);
+      expect(back.searchParams.get("sid")).toBe(ID);
+      expect(await statusOf(ID, F)).toMatchObject({ linked: true, verified: true });
+      expect((await statusOf(ID, O)).linked).toBe(false);
+      expect((await statusOf(OTHER_ID, O)).linked).toBeNull(); // OTHER_ID untouched
+    });
+
+    it("with several accounts in the browser, each sign-in picks that account's token", async () => {
+      const both = [cand(ID, E), cand(OTHER_ID, O)];
+      await signIn(both, OTHER_ID);
+      await signIn(both, ID);
+      expect(await statusOf(OTHER_ID, O)).toMatchObject({ linked: true, verified: true });
+      expect(await statusOf(ID, E)).toMatchObject({ linked: true, verified: true });
+      expect((await statusOf(ID, O)).linked).toBe(false);
+    });
+
+    it("a cancelled or unconfirmed sign-in links nothing and names no account", async () => {
+      let res = await signInReq({ signIn: true });
+      let nonce = new URL(
+        new URL((await res.json()).url).searchParams.get("openid.return_to")!,
+      ).searchParams.get("n")!;
+      const cancelled = await finish(
+        nonce,
+        new URLSearchParams({ n: nonce, "openid.mode": "cancel" }),
+      );
+      expect(new URL(cancelled.headers.get("location")!).searchParams.get("steamLink")).toBe(
+        "fail",
+      );
+      expect(new URL(cancelled.headers.get("location")!).searchParams.has("sid")).toBe(false);
+      res = await signInReq({ signIn: true });
+      nonce = new URL(
+        new URL((await res.json()).url).searchParams.get("openid.return_to")!,
+      ).searchParams.get("n")!;
+      globalThis.fetch = steamSays("is_valid:false\n");
+      const refused = await finish(nonce, assertion({}, ID, nonce));
+      expect(new URL(refused.headers.get("location")!).searchParams.has("sid")).toBe(false);
+      expect((await statusOf(ID, F)).linked).toBeNull();
+    });
+
+    it("refuses malformed or too many candidates; the panel's form still needs its steamId", async () => {
+      expect((await signInReq({ signIn: true, candidates: "x" })).status).toBe(400);
+      expect(
+        (await signInReq({ signIn: true, candidates: [{ steamId: "1", tokenHash: "x" }] })).status,
+      ).toBe(400);
+      const many = Array.from({ length: 21 }, (_, i) =>
+        cand(`7656119800000${String(1000 + i)}`, F),
+      );
+      expect((await signInReq({ signIn: true, candidates: many })).status).toBe(400);
+      expect((await signInReq({})).status).toBe(400);
+      expect((await signInReq({ signIn: "yes" })).status).toBe(400);
+    });
   });
 });

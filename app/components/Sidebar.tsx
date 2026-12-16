@@ -24,6 +24,10 @@ export function Sidebar({
   profileLoading,
   ratingCounts,
   rememberMe,
+  onSteamSignIn,
+  signingIn,
+  signInNotice,
+  onDismissSignInNotice,
   setGenreTab,
   setRememberMe,
   setSteamId,
@@ -53,6 +57,10 @@ export function Sidebar({
   profileLoading: boolean;
   ratingCounts: Record<string, number>;
   rememberMe: boolean;
+  onSteamSignIn: () => void;
+  signingIn: boolean;
+  signInNotice: { tone: "ok" | "warn"; text: string } | null;
+  onDismissSignInNotice: () => void;
   setGenreTab: React.Dispatch<React.SetStateAction<"level" | "taste">>;
   setRememberMe: React.Dispatch<React.SetStateAction<boolean>>;
   setSteamId: React.Dispatch<React.SetStateAction<string>>;
@@ -77,6 +85,10 @@ export function Sidebar({
         profile={profile}
         profileLoading={profileLoading}
         rememberMe={rememberMe}
+        onSteamSignIn={onSteamSignIn}
+        signingIn={signingIn}
+        signInNotice={signInNotice}
+        onDismissSignInNotice={onDismissSignInNotice}
         setGenreTab={setGenreTab}
         setRememberMe={setRememberMe}
         setSteamId={setSteamId}
