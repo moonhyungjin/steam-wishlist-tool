@@ -45,10 +45,12 @@ const LEGACY_TTL_SECONDS = 90 * 24 * 60 * 60;
 
 // Seeds the hashes and sets the marker in one atomic step, or does nothing if the marker already
 // exists. Values arrive already JSON-encoded from JS and are written as-is - no cjson round-trip,
-// which drops null fields on Upstash. ARGV: marker value, then (hash key, field, value) triples.
+// which drops null fields on Upstash. KEYS: the marker, then every hash it writes (declared, as
+// Redis and Upstash expect of a script's keys). ARGV: marker value, then (index into KEYS, field,
+// value) triples.
 const SEED_SCRIPT = `
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
-for i = 2, #ARGV, 3 do redis.call('HSET', ARGV[i], ARGV[i + 1], ARGV[i + 2]) end
+for i = 2, #ARGV, 3 do redis.call('HSET', KEYS[tonumber(ARGV[i])], ARGV[i + 1], ARGV[i + 2]) end
 redis.call('SET', KEYS[1], ARGV[1])
 return 1
 `;
@@ -61,6 +63,7 @@ async function ensureRecord(client: Redis, steamId: string, create: boolean): Pr
   if (await client.exists(metaKey(steamId))) return true;
   const legacy = await client.get<LegacyData>(legacyKey(steamId));
   if (!legacy && !create) return false;
+  const keys = [metaKey(steamId)];
   const args = [JSON.stringify({ createdAt: Date.now() })];
   if (legacy) {
     // The legacy record's tombstones hid deleted manual games that a stale whole-map write had put
@@ -71,10 +74,12 @@ async function ensureRecord(client: Redis, steamId: string, create: boolean): Pr
       for (const [id, value] of Object.entries(legacy[map] ?? {})) {
         if (map.startsWith("manual") && removed.has(id)) continue;
         if (!parseOp({ map, appid: Number(id), op: "set", value })) continue;
-        args.push(mapKey(steamId, map), id, JSON.stringify(value));
+        const key = mapKey(steamId, map);
+        if (!keys.includes(key)) keys.push(key);
+        args.push(String(keys.indexOf(key) + 1), id, JSON.stringify(value));
       }
   }
-  await client.eval(SEED_SCRIPT, [metaKey(steamId)], args);
+  await client.eval(SEED_SCRIPT, keys, args);
   if (legacy) await client.expire(legacyKey(steamId), LEGACY_TTL_SECONDS);
   return true;
 }
