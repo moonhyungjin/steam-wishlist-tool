@@ -156,8 +156,16 @@ export function missingEntriesAsOps(local: SyncMaps, server: SyncMaps): SyncOp[]
 export const entryKey = (o: { map: string; appid: number }) => `${o.map}:${o.appid}`;
 
 // "ok" plus the entries the server refused as conflicts (entryKey; the batch has one op per
-// entry), "locked" = this browser may not write, "retry" = unknown whether it was applied.
-export type SendResult = "ok" | "locked" | "retry" | { conflicts: string[] };
+// entry), "locked" = this browser may not write, "retry" = unknown whether it was applied,
+// "tooLarge" = the request body was refused for its size (413), so nothing in it was applied.
+export type SendResult = "ok" | "locked" | "retry" | "tooLarge" | { conflicts: string[] };
+
+// Vercel refuses a function request over 4.5 MB with a 413. A batch stops growing past this many
+// bytes of ops (UTF-8, as sent), well under that: 200 ops carrying a value and its base can
+// otherwise get there, e.g. manually-added games near their size cap.
+export const MAX_REQUEST_BYTES = 1_000_000;
+const utf8 = new TextEncoder();
+const opBytes = (o: SyncOp) => utf8.encode(JSON.stringify(o)).length;
 
 // What a queue persists: its unconfirmed ops, whether it is paused (see SyncQueue), and how many
 // of the first ops went out in a request whose answer never came (they're resent as that same
@@ -313,6 +321,8 @@ export class SyncQueue {
   private isPaused: boolean;
   // How many of the first pending ops went out without an answer (see the class comment).
   private sent: number;
+  // Byte cap for the next request - halved after a 413 until the batch is down to one group.
+  private budget = MAX_REQUEST_BYTES;
 
   constructor(
     private send: (ops: SyncOp[]) => Promise<SendResult>,
@@ -367,16 +377,26 @@ export class SyncQueue {
     void this.flush();
   }
 
-  // The next request's ops: the unanswered ones again, or up to MAX_OPS_PER_REQUEST without
-  // cutting a group (one user action) in two.
-  private nextBatchLength(): number {
+  // The next request's ops: the unanswered ones again, or up to MAX_OPS_PER_REQUEST ops and
+  // `budget` bytes without cutting a group (one user action) in two. The first op, or the first
+  // group, goes out whole even when it alone is over the budget.
+  private nextBatchLength(budget = this.budget): number {
     if (this.sent) return this.sent;
-    let n = Math.min(MAX_OPS_PER_REQUEST, this.pending.length);
+    const max = Math.min(MAX_OPS_PER_REQUEST, this.pending.length);
+    let n = max;
+    let bytes = 0;
+    for (let i = 0; i < max; i++) {
+      bytes += opBytes(this.pending[i]);
+      if (bytes > budget && i > 0) {
+        n = i;
+        break;
+      }
+    }
     const grp = this.pending[n - 1]?.grp;
     if (n < this.pending.length && grp !== undefined && this.pending[n]?.grp === grp) {
       while (n > 1 && this.pending[n - 1].grp === grp) n--;
       if (n === 1 && this.pending[0].grp === grp)
-        n = Math.min(MAX_OPS_PER_REQUEST, this.pending.length);
+        while (n < max && this.pending[n].grp === grp) n++;
     }
     return n;
   }
@@ -404,6 +424,21 @@ export class SyncQueue {
           continue;
         }
         this.sent = 0;
+        if (result === "tooLarge") {
+          // Nothing was applied. Split smaller and send again; a single group that is still too
+          // large can never go through, so it leaves the queue for onConflict, which keeps the
+          // user's ops on this device and offers them again instead of dropping them.
+          if (length > this.nextBatchLength(0)) {
+            this.budget = Math.floor(this.budget / 2);
+            this.save();
+            continue;
+          }
+          this.pending.splice(0, length);
+          this.save();
+          this.onConflict(batch);
+          continue;
+        }
+        this.budget = MAX_REQUEST_BYTES;
         if (result === "locked") {
           // Refused outright, so nothing was applied.
           this.isPaused = true;

@@ -9,6 +9,7 @@ import {
   missingEntriesAsOps,
   parseOp,
   MAX_OPS_PER_REQUEST,
+  MAX_REQUEST_BYTES,
   type SendResult,
   type SyncOp,
 } from "../app/syncOps";
@@ -424,6 +425,83 @@ describe("SyncQueue with conflicts", () => {
     await server.land();
     expect(conflicted).toEqual([]);
     expect(server.maps.statusMap).toEqual({ 1: "playing" }); // resurrected
+  });
+});
+
+describe("SyncQueue request size", () => {
+  const bytes = (ops: SyncOp[]) => new TextEncoder().encode(JSON.stringify(ops)).length;
+  // A manually-added game near the server's size cap, in Korean (3 bytes per character in UTF-8),
+  // edited: the op carries the new value and the old one as its base.
+  const bigGame = (appid: number, grp: number): SyncOp[] => {
+    const game = (v: string) => ({ appid, name: v.repeat(19_000) });
+    return [
+      { ...was(set(appid, game("가"), "manualGames"), game("나")), grp },
+      { ...was(set(appid, "epic", "manualPlatform"), "gog"), grp },
+    ];
+  };
+  // The server holds the old values those edits are based on.
+  const serverWithGames = (n: number) => {
+    const server = fakeServer();
+    const maps = emptyMaps();
+    for (let i = 1; i <= n; i++) {
+      maps.manualGames[-i] = { appid: -i, name: "나".repeat(19_000) };
+      maps.manualPlatform[-i] = "gog";
+    }
+    server.maps = maps;
+    return server;
+  };
+
+  it("splits by bytes as well as by count, never cutting a group", async () => {
+    const server = serverWithGames(40);
+    const { q, conflicted } = makeQueue(server);
+    const ops = Array.from({ length: 40 }, (_, i) => bigGame(-(i + 1), i + 1)).flat();
+    expect(bytes(ops)).toBeGreaterThan(4_500_000); // one request would be over Vercel's limit
+    q.enqueue(ops);
+    while (server.inFlight) await server.land();
+    expect(server.received.length).toBeGreaterThan(1);
+    for (const req of server.received) {
+      expect(bytes(req)).toBeLessThanOrEqual(MAX_REQUEST_BYTES + 200_000);
+      expect(req.length % 2).toBe(0);
+      for (let i = 0; i < req.length; i += 2) expect(req[i].grp).toBe(req[i + 1].grp);
+    }
+    expect(server.received.flat()).toHaveLength(ops.length);
+    expect(Object.values(server.maps.manualPlatform)).toEqual(Array(40).fill("epic"));
+    expect(conflicted).toEqual([]);
+  });
+
+  it("a 413 splits the batch smaller and sends it again; nothing is dropped", async () => {
+    const server = serverWithGames(6);
+    const { q, conflicted } = makeQueue(server);
+    const ops = Array.from({ length: 6 }, (_, i) => bigGame(-(i + 1), i + 1)).flat();
+    q.enqueue(ops);
+    expect(server.received[0]).toHaveLength(12);
+    await server.land("tooLarge");
+    expect(server.received[1].length).toBeLessThan(12);
+    while (server.inFlight) await server.land();
+    expect(Object.values(server.maps.manualPlatform)).toEqual(Array(6).fill("epic"));
+    expect(conflicted).toEqual([]);
+  });
+
+  it("a single action still refused for its size is kept for the user, and the rest goes on", async () => {
+    const server = fakeServer();
+    const conflicted: SyncOp[] = [];
+    const q = new SyncQueue(
+      (o) => server.send(o),
+      () => {},
+      () => {},
+      { ops: [...bigGame(-1, 1), was(set(5, "playing"))], paused: false },
+      (o) => conflicted.push(...o),
+    );
+    void q.flush();
+    // both actions together, then smaller and smaller until the game goes alone
+    while (server.received.at(-1)!.length > 2) await server.land("tooLarge");
+    expect(server.received.at(-1)!.map((o) => o.map)).toEqual(["manualGames", "manualPlatform"]);
+    await server.land("tooLarge");
+    expect(conflicted.map((o) => o.map)).toEqual(["manualGames", "manualPlatform"]);
+    expect(server.received.at(-1)).toEqual([was(set(5, "playing"))]);
+    await server.land();
+    expect(server.maps.statusMap).toEqual({ 5: "playing" });
+    expect(q.size).toBe(0);
   });
 });
 

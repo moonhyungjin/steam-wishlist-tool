@@ -168,13 +168,15 @@ export function useSyncedData(steamId: string) {
       body: JSON.stringify({ steamId: id, ops }),
     });
     if (r.status === 403) return "locked";
+    if (r.status === 413) return "tooLarge";
     if (r.ok) {
       if (isActive(id)) setSyncLink((prev) => (prev === "locked" ? prev : "linked"));
       const d = await r.json().catch(() => null);
       return Array.isArray(d?.conflicts) && d.conflicts.length ? { conflicts: d.conflicts } : "ok";
     }
     // Server/network trouble is worth retrying; a refused request (400/409) would be refused again,
-    // and keeping it would block every op queued behind it.
+    // and keeping it would block every op queued behind it. (A 413 is handled above: the queue
+    // splits the batch instead of losing it.)
     return r.status >= 500 || r.status === 429 ? "retry" : "ok";
   }
   // This tab's queue for the account (see app/syncTabs.ts for how tabs share the work).
