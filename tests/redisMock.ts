@@ -158,6 +158,9 @@ const commands = {
       ttls.set(keys[0], Number(args[2]));
       return 1;
     }
+    // app/syncAuth.ts: the same steps as its scripts, in one go (nothing else runs in between).
+    if (script.startsWith("-- auth:"))
+      return authScript(script.slice(8, script.indexOf("\n")), keys, args);
     if (script.includes("'INCR'")) {
       const n = await commands.incr(keys[0]);
       if ((await commands.ttl(keys[0])) < 0) await commands.expire(keys[0], Number(args[0]));
@@ -170,6 +173,49 @@ const commands = {
     return 1;
   },
 };
+type ZSet = Map<string, number>;
+async function authScript(
+  name: string,
+  [tokensKey, verifiedKey, legacyKey]: string[],
+  args: string[],
+) {
+  const zset = () => (store.get(tokensKey) as ZSet | undefined) ?? new Map<string, number>();
+  const verified = () => (store.get(verifiedKey) as Set<string> | undefined) ?? new Set<string>();
+  if (!zset().size) {
+    const v = store.get(legacyKey);
+    const legacy = (typeof v === "string" ? parse(v) : v) as {
+      hash?: unknown;
+      updatedAt?: unknown;
+    };
+    if (legacy && typeof legacy.hash === "string" && /^[0-9a-f]{64}$/.test(legacy.hash))
+      await commands.zadd(
+        tokensKey,
+        { nx: true },
+        { score: Number(legacy.updatedAt), member: `h:${legacy.hash}` },
+      );
+  }
+  const m = args[0];
+  if (name === "state") {
+    if (!zset().size) return -1;
+    if (!m || !zset().has(m)) return 0;
+    return verified().has(m) ? 2 : 1;
+  }
+  const now = Number(args[1]);
+  if (name === "write") {
+    if (zset().has(m)) return (zset().set(m, now), 1);
+    if (!zset().size) return (await commands.zadd(tokensKey, { score: now, member: m }), 1);
+    if (now - Math.max(...zset().values()) < Number(args[2])) return 0;
+    if (verified().size) return 0;
+    store.set(tokensKey, new Map([[m, now]]));
+    return 1;
+  }
+  await commands.sadd(verifiedKey, m);
+  await commands.zadd(tokensKey, { score: now, member: m });
+  for (const x of [...zset().keys()]) if (!verified().has(x)) zset().delete(x);
+  const extra = zset().size - Number(args[2]);
+  if (extra > 0) await commands.zremrangebyrank(tokensKey, 0, extra - 1);
+  return 1;
+}
 // What a client with automaticDeserialization: false reads back: the stored text.
 const raw = (v: unknown) => (v == null ? null : typeof v === "string" ? v : JSON.stringify(v));
 export class Redis {

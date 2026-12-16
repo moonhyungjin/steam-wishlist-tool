@@ -18,6 +18,7 @@ type Routes = {
   vote: typeof import("../app/api/poll/[pollId]/route");
   util: typeof import("../app/serverUtil");
   keys: (typeof import("../app/redisKeys"))["redisKeys"];
+  auth: typeof import("../app/syncAuth");
 };
 let adapter: Adapter;
 let db: RespConn;
@@ -62,6 +63,7 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
       vote: await import("../app/api/poll/[pollId]/route"),
       util: await import("../app/serverUtil"),
       keys: (await import("../app/redisKeys")).redisKeys,
+      auth: await import("../app/syncAuth"),
     };
   });
   afterAll(async () => {
@@ -355,6 +357,134 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
       expect(results.every((x) => x.status === 200 || x.status === 503)).toBe(true);
       expect(Object.keys((await get()).starMap)).toHaveLength(40 - busy);
     }, 30_000); // many parallel requests, each a new connection through the stand-in
+  });
+
+  // Each auth decision and the change it leads to run as one script (app/syncAuth.ts). These are
+  // the races the earlier step-by-step version lost; run against it, each of them fails.
+  describe("sync auth under concurrency", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const tok = (n: number) => n.toString(16).padStart(64, "0");
+    const write = (token: string) =>
+      post([st({ op: "set", value: "playing" })], token).then((res) => res.status);
+    const status = async (token: string) => r.auth.linkStatus(r.util.getRedis()!, ID, token);
+    const verify = (token: string) =>
+      r.auth.linkVerified(r.util.getRedis()!, ID, r.auth.hashToken(token), Date.now());
+    const members = async () => (await redis("ZRANGE", r.keys.authTokens(ID), 0, -1)) as string[];
+    const m = (token: string) => `h:${r.auth.hashToken(token)}`;
+    // A claim last used `days` ago, as the token set holds it.
+    const claimedAgo = (token: string, days: number) =>
+      redis("ZADD", r.keys.authTokens(ID), Date.now() - days * DAY, m(token));
+
+    it("two browsers creating the record at once: exactly one claims it (x10 rounds)", async () => {
+      for (let round = 0; round < 10; round++) {
+        await redis("FLUSHDB");
+        const [a, b] = [tok(2 * round + 1), tok(2 * round + 2)];
+        const codes = await Promise.all([write(a), write(b)]);
+        expect([...codes].sort()).toEqual([200, 403]);
+        const winner = codes[0] === 200 ? a : b;
+        expect(await members()).toEqual([m(winner)]);
+        expect((await status(winner)).linked).toBe(true);
+        expect((await status(winner === a ? b : a)).linked).toBe(false);
+      }
+    });
+
+    it("two browsers taking over an abandoned record at once: one wins, the other and the old token are out (x10)", async () => {
+      for (let round = 0; round < 10; round++) {
+        await redis("FLUSHDB");
+        const old = tok(100 + round);
+        await claimedAgo(old, 91);
+        const [b, c] = [tok(200 + round), tok(300 + round)];
+        const codes = await Promise.all([write(b), write(c)]);
+        expect(codes.sort()).toEqual([200, 403]);
+        expect(await members()).toHaveLength(1);
+        expect((await status(old)).linked).toBe(false);
+        expect([(await status(b)).linked, (await status(c)).linked].sort()).toEqual([false, true]);
+      }
+    });
+
+    it("the owner saving while someone takes over: never both, and whoever won is the only token (x10)", async () => {
+      for (let round = 0; round < 10; round++) {
+        await redis("FLUSHDB");
+        const [owner, other] = [tok(400 + round), tok(500 + round)];
+        await claimedAgo(owner, 91);
+        const [o, x] = await Promise.all([write(owner), write(other)]);
+        expect([o, x].sort()).toEqual([200, 403]);
+        expect(await members()).toEqual([m(o === 200 ? owner : other)]);
+        // a write that was let through is still authorized right after it
+        expect((await status(o === 200 ? owner : other)).linked).toBe(true);
+      }
+    });
+
+    it("a Steam sign-in during a takeover: the signed-in browser always stays, the taker never does (x10)", async () => {
+      for (let round = 0; round < 10; round++) {
+        await redis("FLUSHDB");
+        const [old, signedIn, taker] = [tok(600 + round), tok(700 + round), tok(800 + round)];
+        await claimedAgo(old, 91);
+        await Promise.all([verify(signedIn), write(taker)]);
+        expect(await status(signedIn)).toEqual({ linked: true, verified: true });
+        expect((await status(taker)).linked).toBe(false);
+        expect((await status(old)).linked).toBe(false);
+        expect(await members()).toEqual([m(signedIn)]);
+      }
+    });
+
+    it("a legacy claim being migrated while a takeover replaces it: the old claim isn't brought back (x10)", async () => {
+      for (let round = 0; round < 10; round++) {
+        await redis("FLUSHDB");
+        const [legacy, taker] = [tok(900 + round), tok(1000 + round)];
+        // the old single-key claim, as the old code stored it, unused for 91 days
+        await r.util.getRedis()!.set(r.keys.authLegacy(ID), {
+          hash: r.auth.hashToken(legacy),
+          updatedAt: Date.now() - 91 * DAY,
+        });
+        const [code] = await Promise.all([
+          write(taker),
+          ...Array.from({ length: 4 }, () => get()),
+          ...Array.from({ length: 4 }, () => status(tok(1))),
+        ]);
+        expect(code).toBe(200);
+        expect(await members()).toEqual([m(taker)]);
+        expect((await status(legacy)).linked).toBe(false);
+        // the legacy key itself is only ever read
+        expect(JSON.parse(String(await redis("GET", r.keys.authLegacy(ID)))).hash).toBe(
+          r.auth.hashToken(legacy),
+        );
+      }
+    });
+
+    it("a fresh legacy claim migrates once and keeps its owner, even with a new browser writing at once", async () => {
+      const [legacy, other] = [tok(1100), tok(1101)];
+      await r.util.getRedis()!.set(r.keys.authLegacy(ID), {
+        hash: r.auth.hashToken(legacy),
+        updatedAt: Date.now() - DAY,
+      });
+      const codes = await Promise.all([write(other), write(legacy), write(other)]);
+      expect(codes).toEqual([403, 200, 403]);
+      expect(await members()).toEqual([m(legacy)]);
+    });
+
+    it("keeps at most 10 tokens, newest first, with their verified state - also when 12 sign in at once", async () => {
+      const tokens = Array.from({ length: 12 }, (_, i) => tok(1200 + i));
+      for (const [i, t] of tokens.entries())
+        await r.auth.linkVerified(r.util.getRedis()!, ID, r.auth.hashToken(t), 1_000 + i);
+      expect(await members()).toEqual(tokens.slice(2).map(m));
+      for (const t of tokens.slice(2))
+        expect(await status(t)).toEqual({ linked: true, verified: true });
+      // dropped tokens stay in the verified set but are no longer authorized, so not shown as verified
+      for (const t of tokens.slice(0, 2))
+        expect(await status(t)).toEqual({ linked: false, verified: false });
+      expect(Number(await redis("SCARD", r.keys.authVerified(ID)))).toBe(12);
+
+      await redis("FLUSHDB");
+      await Promise.all(tokens.map((t) => verify(t)));
+      expect(await members()).toHaveLength(10);
+      for (const x of await members()) expect(tokens.map(m)).toContain(x);
+      // a code-linked or claiming write never counts as verified
+      await redis("FLUSHDB");
+      expect(await write(tokens[0])).toBe(200);
+      expect(await status(tokens[0])).toEqual({ linked: true, verified: false });
+      expect(await status("")).toEqual({ linked: false, verified: false });
+    });
   });
 
   describe("other scripts", () => {
