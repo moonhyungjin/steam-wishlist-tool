@@ -2520,6 +2520,7 @@ a.pollBarBtn {
   flex: 1 1 260px;
   min-width: 0;
   line-height: 1.5;
+  word-break: keep-all;
 }
 .syncBannerError {
   color: var(--bad);
