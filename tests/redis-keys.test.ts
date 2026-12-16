@@ -11,13 +11,15 @@ const { POST: createPoll } = await import("../app/api/poll/route");
 const { GET: getPoll, POST: vote } = await import("../app/api/poll/[pollId]/route");
 const { GET: listMine, DELETE: removeMine } = await import("../app/api/my-polls/route");
 const { generateMetadata } = await import("../app/poll/[pollId]/layout");
+const { hashToken } = await import("../app/syncAuth");
+const TOKEN = "a".repeat(64);
 
 const OWNER = "76561198000000001";
 const params = (pollId: string) => ({ params: Promise.resolve({ pollId }) });
-const req = (path: string, init?: { method: string; body: object }) =>
+const req = (path: string, init?: { method: string; body?: object }) =>
   new NextRequest(`http://localhost${path}`, {
     method: init?.method ?? "GET",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-sync-token": TOKEN },
     body: init ? JSON.stringify(init.body) : undefined,
   });
 
@@ -86,6 +88,7 @@ describe("envPrefix", () => {
 describe("polls in a preview stay out of production's keys, on every path", () => {
   it("create, view, share metadata, vote, list and remove all use preview: keys", async () => {
     env("preview");
+    store.set(redisKeys.authTokens(OWNER), new Map([[`h:${hashToken(TOKEN)}`, Date.now()]]));
     const candidates = [1, 2].map((appid) => ({ appid, name: `Game ${appid}`, price: "₩ 1" }));
     const created = await createPoll(
       req("/api/poll", {
@@ -97,6 +100,7 @@ describe("polls in a preview stay out of production's keys, on every path", () =
     expect([...store.keys()].sort()).toEqual([
       `preview:mypolls:${OWNER}`,
       `preview:poll:${pollId}`,
+      `preview:syncauth2:${OWNER}`,
     ]);
 
     expect((await getPoll(req(`/api/poll/${pollId}`), params(pollId))).status).toBe(200);
@@ -108,7 +112,7 @@ describe("polls in a preview stay out of production's keys, on every path", () =
     expect((await voted.json()).votes[1]).toBe(1);
     const mine = await (await listMine(req(`/api/my-polls?steamid=${OWNER}`))).json();
     expect(mine.polls.map((p: { pollId: string }) => p.pollId)).toEqual([pollId]);
-    await removeMine(req(`/api/my-polls?steamid=${OWNER}&pollid=${pollId}`, undefined));
+    await removeMine(req(`/api/my-polls?steamid=${OWNER}&pollid=${pollId}`, { method: "DELETE" }));
     expect((store.get(`preview:mypolls:${OWNER}`) as Map<string, number>).size).toBe(0);
 
     // the same id isn't visible from production

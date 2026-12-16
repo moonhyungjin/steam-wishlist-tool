@@ -226,6 +226,7 @@ export default function Wishlist() {
     pollCreating,
     pollError,
     pollLink,
+    pollListed,
     pollActiveForView,
     togglePollMode,
     closePollMode,
@@ -973,6 +974,7 @@ export default function Wishlist() {
             pollCreating={pollCreating}
             pollError={pollError}
             pollLink={pollLink}
+            pollListed={pollListed}
             pollSelected={pollSelected}
             pollShowSelectedOnly={pollShowSelectedOnly}
             setPollShowSelectedOnly={setPollShowSelectedOnly}

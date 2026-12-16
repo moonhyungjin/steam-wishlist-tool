@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_DB_ERROR, getRedis } from "../../serverUtil";
 import { isSteamId64 } from "../../constants";
 import { redisKeys } from "../../redisKeys";
+import { TOKEN_RE, linkState } from "../../syncAuth";
 
 // Shareable "which game should I buy?" polls - a public, login-free page separate from the rest
 // of this app (which always requires a SteamID64). Candidates are a snapshot taken at creation
@@ -81,23 +82,29 @@ export async function POST(request: NextRequest) {
   await client.set(redisKeys.poll(pollId), data, { ex: POLL_TTL_SECONDS });
 
   // Record the poll under its creator's Steam ID so they can find the link again later (see
-  // /api/my-polls). Done server-side at creation instead of through /api/sync: that endpoint
-  // overwrites the whole record on every write, so adding a field there would let any stale
-  // client silently wipe it - this is an append-only sorted set with nothing to merge. Best
-  // effort: failing to record it must never fail the poll creation itself.
+  // /api/my-polls) - only from a browser already linked to that account's synced record, the same
+  // check a sync write makes. linkState only reads: creating a poll must never claim or take over
+  // a record the way a sync write can (authorizeWrite), or anyone could make themselves an
+  // account's owner by creating a poll under its id. Anyone can still create and share the poll
+  // itself. Best effort: failing to list it must never fail the poll creation.
   const owner = typeof body?.ownerSteamId === "string" ? body.ownerSteamId : "";
-  if (isSteamId64(owner)) {
+  const token = request.headers.get("x-sync-token") ?? "";
+  let listed = false;
+  if (isSteamId64(owner) && TOKEN_RE.test(token)) {
     try {
-      // One transaction: an add that lands without its trim or expiry would leave the list over
-      // its cap or kept forever.
-      const listKey = redisKeys.myPolls(owner);
-      await client
-        .multi()
-        .zadd(listKey, { score: data.createdAt, member: pollId })
-        .zremrangebyrank(listKey, 0, -(MAX_LISTED_POLLS + 1))
-        .expire(listKey, MY_POLLS_TTL_SECONDS)
-        .exec();
+      if ((await linkState(client, owner, token)) === true) {
+        // One transaction: an add that lands without its trim or expiry would leave the list
+        // over its cap or kept forever.
+        const listKey = redisKeys.myPolls(owner);
+        await client
+          .multi()
+          .zadd(listKey, { score: data.createdAt, member: pollId })
+          .zremrangebyrank(listKey, 0, -(MAX_LISTED_POLLS + 1))
+          .expire(listKey, MY_POLLS_TTL_SECONDS)
+          .exec();
+        listed = true;
+      }
     } catch {}
   }
-  return NextResponse.json({ pollId });
+  return NextResponse.json({ pollId, listed });
 }

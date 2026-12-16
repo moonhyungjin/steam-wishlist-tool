@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { Game, View } from "./types";
+import { isSteamId64 } from "./constants";
+import { getSyncToken } from "./syncToken";
 
 export function usePoll(view: View, games: Record<number, Game>, steamId: string) {
   // Poll creation - pick a few games and get a login-free, shareable /poll/[pollId] link.
@@ -16,6 +18,9 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
   const [pollCreating, setPollCreating] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
   const [pollLink, setPollLink] = useState<string | null>(null);
+  // Whether the server put the poll in this account's "내가 만든 투표" list - only a browser linked
+  // to the account's synced record may (see /api/poll); otherwise the link bar says to copy it.
+  const [pollListed, setPollListed] = useState(true);
   // True only when a poll is active AND it's the one that belongs to the tab currently showing -
   // e.g. a "buy" poll started on the wishlist tab stays "active" in state but isn't rendered once
   // the user switches to the library tab, rather than its bar/checkboxes leaking into that view.
@@ -26,6 +31,7 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
     setPollShowSelectedOnly(false);
     setPollError(null);
     setPollLink(null);
+    setPollListed(true);
   }
   function togglePollMode(kind: "buy" | "play") {
     setPollKind((cur) => (cur === kind ? null : kind));
@@ -66,14 +72,20 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
     setPollCreating(true);
     setPollError(null);
     try {
+      const owner = steamId.trim();
+      const token = isSteamId64(owner) ? getSyncToken(owner) : null;
       const res = await fetch("/api/poll", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ candidates, question, ownerSteamId: steamId.trim() }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { "x-sync-token": token } : {}),
+        },
+        body: JSON.stringify({ candidates, question, ownerSteamId: owner }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error || "투표를 만들지 못했어요.");
       setPollLink(`${location.origin}/poll/${body.pollId}`);
+      setPollListed(body.listed === true);
     } catch (err) {
       setPollError(err instanceof Error ? err.message : "투표를 만들지 못했어요.");
     } finally {
@@ -87,6 +99,7 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
     pollCreating,
     pollError,
     pollLink,
+    pollListed,
     pollActiveForView,
     togglePollMode,
     closePollMode,
