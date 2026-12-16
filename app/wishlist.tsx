@@ -160,11 +160,14 @@ export default function Wishlist() {
     // shows no prices, but a poll made from it copies the price text, so it's blanked too.
     const stripped = stripRegionPrices(wlGames);
     setWlGames(stripped);
-    setLibGames((prev) => stripRegionPrices(prev));
+    const strippedLib = stripRegionPrices(libGames);
+    setLibGames(strippedLib);
     setOpenPanel(null);
-    // Restarting the load also retires one still running under the old region, so its late
-    // old-currency results can't land in the list.
+    // Restarting a load also retires one still running under the old region, so its late
+    // old-currency results can't land in the list or its cache. A finished library load isn't
+    // restarted: the library shows no prices, and its next load fetches the new region's.
     if (wlItems.length > 0 || wlLoading) loadWishlistWith(stripped);
+    if (libLoading) loadLibraryWith(strippedLib);
   }
   const moreActionsWrapRef = useRef<HTMLDivElement>(null);
   // Plain controlled dropdown instead of the native popover API used elsewhere (statusPopover/
@@ -764,7 +767,11 @@ export default function Wishlist() {
       if (live()) setWlLoading(false);
     }
   }
-  async function loadLibrary() {
+  // Zero-arg for onClick, like loadWishlist.
+  function loadLibrary() {
+    return loadLibraryWith();
+  }
+  async function loadLibraryWith(gamesOverride?: Record<number, Game>) {
     const id = steamId.trim();
     if (!isSteamId64(id)) {
       setLibError("17자리 Steam ID64를 입력하세요.");
@@ -804,7 +811,7 @@ export default function Wishlist() {
       setEditingCreds(false);
       const listAppids = new Set(list.map((x) => x.appid));
       const existing: Record<number, Game> = {};
-      for (const [gid, g] of Object.entries(libGames)) {
+      for (const [gid, g] of Object.entries(gamesOverride ?? libGames)) {
         if (listAppids.has(Number(gid))) existing[Number(gid)] = g;
       }
       setLibGames(existing);
