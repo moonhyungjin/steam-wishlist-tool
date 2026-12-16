@@ -316,7 +316,8 @@ export class SyncQueue {
 
   constructor(
     private send: (ops: SyncOp[]) => Promise<SendResult>,
-    private persist: (state: QueueState) => void,
+    // false = the state could not be stored (e.g. storage full); anything else = stored.
+    private persist: (state: QueueState) => boolean | void,
     private onLocked: () => void,
     initial: QueueState = { ops: [], paused: false },
     private onConflict: (ops: SyncOp[]) => void = () => {},
@@ -333,8 +334,8 @@ export class SyncQueue {
     return this.isPaused;
   }
 
-  private save() {
-    this.persist({ ops: this.pending, paused: this.isPaused, sent: this.sent });
+  private save(): boolean {
+    return this.persist({ ops: this.pending, paused: this.isPaused, sent: this.sent }) !== false;
   }
 
   // Held ops can pile up for a long time - keep one per entry, but never merge into the ops of an
@@ -347,12 +348,14 @@ export class SyncQueue {
     ];
   }
 
-  enqueue(ops: SyncOp[]) {
-    if (!ops.length) return;
+  // Returns whether the queue, with these ops in it, was stored (survives a reload).
+  enqueue(ops: SyncOp[]): boolean {
+    if (!ops.length) return true;
     this.pending.push(...ops);
     if (this.isPaused) this.compactHeld();
-    this.save();
+    const stored = this.save();
     void this.flush();
+    return stored;
   }
 
   // Another tab's leftover queue (it was closed with ops unsent): appended, and held if it was.
