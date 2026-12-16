@@ -139,17 +139,21 @@ describe("/api/auth/steam start + callback", () => {
   async function begin(token = A, steamId = ID) {
     const res = await startReq(token, steamId);
     expect(res.status).toBe(200);
-    const url = new URL((await res.json()).url);
+    const body = await res.json();
+    const url = new URL(body.url);
     const nonce = new URL(url.searchParams.get("openid.return_to")!).searchParams.get("n")!;
+    expect(body.attempt).toBe(nonce.slice(0, 16));
     expect(res.headers.get("set-cookie")).toMatch(
-      new RegExp(`steam_link_nonce=${nonce}.*HttpOnly`, "i"),
+      new RegExp(`^${cookieOf(nonce)}=${nonce};.*HttpOnly`, "i"),
     );
     return nonce;
   }
-  const finish = (nonce: string, params: URLSearchParams, cookie = nonce) =>
+  // Each attempt's cookie is named after it, so several can be pending in one browser.
+  const cookieOf = (nonce: string) => `steam_link_nonce_${nonce.slice(0, 16)}`;
+  const finish = (nonce: string, params: URLSearchParams, cookie = `${cookieOf(nonce)}=${nonce}`) =>
     callback(
       new NextRequest(`${ORIGIN}/api/auth/steam/callback?${params}`, {
-        headers: { cookie: `steam_link_nonce=${cookie}` },
+        headers: { cookie },
       }),
     );
   const resultOf = (res: Response) =>
@@ -185,7 +189,8 @@ describe("/api/auth/steam start + callback", () => {
     expect(res.status).toBe(303);
     expect(resultOf(res)).toBe("ok");
     expect(new URL(res.headers.get("location")!).pathname).toBe("/");
-    expect(res.headers.get("set-cookie")).toMatch(/steam_link_nonce=;/);
+    expect(new URL(res.headers.get("location")!).searchParams.get("a")).toBe(nonce.slice(0, 16));
+    expect(res.headers.get("set-cookie")).toMatch(new RegExp(`^${cookieOf(nonce)}=;`));
     expect(await linked(A)).toBe(true);
     expect((await write(A)).status).toBe(200);
     expect((await write(B)).status).toBe(403);
@@ -215,8 +220,43 @@ describe("/api/auth/steam start + callback", () => {
   it("only finishes in the browser that started it (nonce cookie must match)", async () => {
     const nonce = await begin(A);
     globalThis.fetch = steamSays(VALID);
-    expect(resultOf(await finish(nonce, assertion({}, ID, nonce), "f".repeat(64)))).toBe("expired");
+    expect(resultOf(await finish(nonce, assertion({}, ID, nonce), "x=1"))).toBe("expired");
+    const wrong = `${cookieOf(nonce)}=${"f".repeat(64)}`;
+    expect(resultOf(await finish(nonce, assertion({}, ID, nonce), wrong))).toBe("expired");
+    // another attempt's cookie, from this browser, doesn't finish this one either
+    const other = await begin(B);
+    const theirs = `${cookieOf(other)}=${other}`;
+    expect(resultOf(await finish(nonce, assertion({}, ID, nonce), theirs))).toBe("expired");
     expect(await linked(A)).toBeNull();
+  });
+
+  it("attempts started in several tabs at once each finish, in any order, with their own cookie", async () => {
+    const first = await begin(A);
+    const second = await begin(B);
+    expect(first).not.toBe(second);
+    // the browser sends every attempt's cookie (they share the path)
+    const jar = `${cookieOf(first)}=${first}; ${cookieOf(second)}=${second}`;
+    globalThis.fetch = steamSays(VALID);
+    const res = await finish(second, assertion({}, ID, second), jar);
+    expect(resultOf(res)).toBe("ok");
+    expect(new URL(res.headers.get("location")!).searchParams.get("a")).toBe(second.slice(0, 16));
+    // only its own cookie is cleared
+    expect(res.headers.get("set-cookie")).toMatch(new RegExp(`^${cookieOf(second)}=;`));
+    expect(res.headers.get("set-cookie")).not.toContain(cookieOf(first));
+    expect(await linked(B)).toBe(true);
+    expect(
+      resultOf(await finish(first, assertion({}, ID, first), `${cookieOf(first)}=${first}`)),
+    ).toBe("ok");
+    expect(await linked(A)).toBe(true);
+  });
+
+  it("an attempt started before per-attempt cookies (one shared cookie) still finishes", async () => {
+    const nonce = await begin(A);
+    globalThis.fetch = steamSays(VALID);
+    const res = await finish(nonce, assertion({}, ID, nonce), `steam_link_nonce=${nonce}`);
+    expect(resultOf(res)).toBe("ok");
+    expect(res.headers.get("set-cookie")).toMatch(/^steam_link_nonce=;/);
+    expect(await linked(A)).toBe(true);
   });
 
   it("a failed attempt still burns the nonce", async () => {

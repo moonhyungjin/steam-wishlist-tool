@@ -21,7 +21,15 @@ export const PENDING_TTL_SECONDS = 10 * 60;
 export const pendingKey = redisKeys.steamLink;
 
 // Ties the attempt to the browser that started it: /callback only accepts a nonce that matches
-// this cookie, so a sign-in finished in another browser (or replayed by someone else) does nothing.
+// its cookie, so a sign-in finished in another browser (or replayed by someone else) does nothing.
+// One cookie per attempt, named after it, so attempts started in several tabs of one browser don't
+// overwrite each other's. NONCE_COOKIE alone is the one name the code before this used; a cookie
+// under it is still accepted (never set again), for an attempt started just before an update.
 export const NONCE_COOKIE = "steam_link_nonce";
 export const COOKIE_PATH = "/api/auth/steam";
 export const NONCE_RE = TOKEN_RE;
+// The attempt's id: the start of its nonce. Not enough to finish the attempt with (that takes the
+// whole nonce, in the cookie), only to tell attempts apart - in the cookie's name, and on the
+// way back for the page (?a=), which keeps each attempt's own state under it.
+export const attemptId = (nonce: string) => nonce.slice(0, 16);
+export const nonceCookie = (nonce: string) => `${NONCE_COOKIE}_${attemptId(nonce)}`;

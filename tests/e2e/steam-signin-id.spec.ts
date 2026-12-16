@@ -6,7 +6,7 @@ import { mockApis } from "./helpers";
 // says which one it was, and the page opens it only once /api/sync confirms that a token this
 // browser holds is now verified for it. A stand-in plays the server: /start picks the token the
 // real callback would link (the account's own one if the browser sent it, else the fresh one) and
-// sends the browser straight back as the callback would.
+// sends the browser straight back as the callback would, with the attempt's id (a).
 const A = "76561198000000000"; // an account this browser already looks at
 const S = "76561198000000042"; // the account the user signs in to on Steam
 const games = [
@@ -22,6 +22,7 @@ type Fake = {
   returnUrl?: (sid: string) => string; // where /start sends the browser (default: back home)
   fresh?: string; // the token /start was called with (the last time)
   allFresh: string[];
+  attempts: string[]; // each /start's attempt id, in order
   candidates?: Record<string, string>;
   verified: Record<string, string>; // account -> hash of its verified token
   postsDown: boolean;
@@ -31,6 +32,7 @@ const fake = (signInAs: Fake["signInAs"] = S): Fake => ({
   signInAs,
   verified: {},
   allFresh: [],
+  attempts: [],
   postsDown: false,
   posted: [],
 });
@@ -83,17 +85,21 @@ async function open(page: Page, f: Fake) {
     expect(body.signIn).toBe(true);
     f.fresh = req.headers()["x-sync-token"];
     f.allFresh.push(f.fresh);
+    const a = f.allFresh.length.toString(16).padStart(16, "0");
+    f.attempts.push(a);
     f.candidates = Object.fromEntries(
       (body.candidates as { steamId: string; tokenHash: string }[]).map((c) => [
         c.steamId,
         c.tokenHash,
       ]),
     );
-    if (f.signInAs === "cancel") return r.fulfill({ json: { url: "/?steamLink=fail" } });
+    if (f.signInAs === "cancel")
+      return r.fulfill({ json: { url: `/?steamLink=fail&a=${a}`, attempt: a } });
     if (f.signInAs !== "unconfirmed")
       f.verified[f.signInAs] = f.candidates[f.signInAs] ?? sha(f.fresh!);
     const sid = f.signInAs === "unconfirmed" ? S : f.signInAs;
-    return r.fulfill({ json: { url: f.returnUrl?.(sid) ?? `/?steamLink=ok&sid=${sid}` } });
+    const url = f.returnUrl?.(sid) ?? `/?steamLink=ok&sid=${sid}&a=${a}`;
+    return r.fulfill({ json: { url, attempt: a } });
   });
 }
 
@@ -334,7 +340,7 @@ test("on a phone, a return that lands in another tab still finishes, on the tab 
   await first.waitForURL("about:blank");
   const back = await context.newPage();
   await open(back, f);
-  await back.goto(`/?steamLink=ok&sid=${S}`);
+  await back.goto(`/?steamLink=ok&sid=${S}&a=${f.attempts[0]}`);
   await expect(back.getByRole("heading", { name: "My Steam Library" })).toBeVisible();
   await expect(back.getByText("Sigma Only").first()).toBeVisible();
   expect(await stored(back, `syncToken:${S}`)).toBe(f.fresh);
@@ -367,14 +373,14 @@ test("two tabs signing in at once, and a sync-panel return meanwhile, don't take
   await panel.evaluate(() =>
     sessionStorage.setItem("steamLinkReturn", JSON.stringify({ view: "wishlist" })),
   );
-  await panel.goto("/?steamLink=ok");
+  await panel.goto(`/?steamLink=ok&a=${"9".repeat(16)}`);
   await expect(notice(panel)).toHaveCount(0);
   expect(JSON.parse((await stored(panel, "steamSignIn"))!)).toHaveLength(2);
 
-  await one.goto(`/?steamLink=ok&sid=${S}`);
+  await one.goto(`/?steamLink=ok&sid=${S}&a=${f.attempts[0]}`);
   await expect(one.getByText("Sigma Only").first()).toBeVisible();
   expect(await stored(one, `syncToken:${S}`)).toBe(freshS);
-  await two.goto(`/?steamLink=ok&sid=${A}`);
+  await two.goto(`/?steamLink=ok&sid=${A}&a=${f.attempts[1]}`);
   await expect(two.getByText("Alpha Only").first()).toBeVisible();
   expect(await stored(two, `syncToken:${A}`)).toBe(freshA);
   expect(await stored(two, "steamSignIn")).toBeNull();
