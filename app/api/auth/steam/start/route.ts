@@ -8,6 +8,7 @@ import {
   COOKIE_PATH,
   NONCE_COOKIE,
   PENDING_TTL_SECONDS,
+  envBlocked,
   getRedis,
   incrInWindow,
   pendingKey,
@@ -41,6 +42,8 @@ export async function POST(request: NextRequest) {
   if (!isSteamId64(steamId))
     return NextResponse.json({ error: "steamId가 필요합니다." }, { status: 400 });
 
+  const blocked = envBlocked(request);
+  if (blocked) return blocked;
   const client = getRedis();
   if (!client)
     return NextResponse.json({ error: "동기화 서버가 설정되지 않았어요." }, { status: 503 });

@@ -1,15 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { NO_DB_ERROR, getRawRedis, getRedis } from "../../../serverUtil";
+import { NO_DB_ERROR, envBlocked, getRawRedis, getRedis } from "../../../serverUtil";
 import { redisKeys } from "../../../redisKeys";
 
 const NOT_FOUND = "투표를 찾을 수 없어요. 링크가 만료(30일) 되었거나 잘못됐을 수 있어요.";
 import { POLL_TTL_SECONDS, type PollData } from "../route";
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ pollId: string }> },
 ) {
   const { pollId } = await params;
+  const blocked = envBlocked(request);
+  if (blocked) return blocked;
   const client = getRedis();
   if (!client) return NextResponse.json({ error: NO_DB_ERROR }, { status: 503 });
   const data = await client.get<PollData>(redisKeys.poll(pollId));
@@ -45,6 +47,8 @@ export async function POST(
   const body = await request.json().catch(() => null);
   const appid = Number(body?.appid);
   const previousAppid = body?.previousAppid != null ? Number(body.previousAppid) : null;
+  const blocked = envBlocked(request);
+  if (blocked) return blocked;
   const client = getRawRedis();
   if (!client) return NextResponse.json({ error: NO_DB_ERROR }, { status: 503 });
 

@@ -4,6 +4,8 @@ import { store, ttls } from "./redisMock";
 import { envPrefix, redisKeys } from "../app/redisKeys";
 
 vi.mock("@upstash/redis", () => import("./redisMock"));
+// The poll layout reads the request's host (see redisEnvProblem); outside Next there's no request.
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "localhost" }) }));
 process.env.UPSTASH_REDIS_REST_URL = "http://fake";
 process.env.UPSTASH_REDIS_REST_TOKEN = "fake";
 

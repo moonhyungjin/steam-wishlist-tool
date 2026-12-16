@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Redis } from "@upstash/redis";
-import { getRawRedis, getRedis } from "../../serverUtil";
+import { envBlocked, getRawRedis, getRedis } from "../../serverUtil";
 import { isSteamId64 } from "../../constants";
 import {
   SYNC_MAPS,
@@ -165,6 +165,8 @@ export async function GET(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid");
   if (!isSteamId64(steamId))
     return NextResponse.json({ error: "steamid가 필요합니다." }, { status: 400 });
+  const blocked = envBlocked(request);
+  if (blocked) return blocked;
   const client = getRedis();
   if (!client) return NextResponse.json({ configured: false });
   const exists = await ensureRecord(client, steamId, false);
@@ -180,6 +182,8 @@ export async function POST(request: NextRequest) {
   const steamId = body?.steamId;
   if (!isSteamId64(steamId))
     return NextResponse.json({ error: "steamId가 필요합니다." }, { status: 400 });
+  const blocked = envBlocked(request);
+  if (blocked) return blocked;
   const client = getRedis();
   if (!client) return NextResponse.json({ configured: false });
   const token = request.headers.get("x-sync-token") ?? "";
