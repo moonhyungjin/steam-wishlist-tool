@@ -2520,12 +2520,12 @@ a.pollBarBtn {
 .syncMore[open] > summary {
   color: var(--text);
 }
+/* Same chevron as the filter groups: pointing right while closed, down once open. */
 .syncMore > summary .fieldChevron {
   margin-left: 0;
-  transform: rotate(45deg);
 }
 .syncMore[open] > summary .fieldChevron {
-  transform: rotate(-135deg);
+  transform: rotate(45deg);
 }
 .syncMore > summary:focus-visible {
   outline: 2px solid var(--accent);
