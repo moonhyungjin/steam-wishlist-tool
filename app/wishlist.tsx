@@ -248,7 +248,7 @@ export default function Wishlist() {
   function switchView(next: View) {
     setView(next);
     setSortKey(null);
-    // 게임 추가 and 동기화 코드 only exist on the library tab - close them rather than leave a hidden
+    // 게임 추가 and 기기 동기화 only exist on the library tab - close them rather than leave a hidden
     // panel that pops back up later (게임 추가's form would be reset by then anyway).
     if (next !== "library") setOpenPanel((p) => (p === "manual" || p === "sync" ? null : p));
   }

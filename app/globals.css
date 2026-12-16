@@ -2169,7 +2169,7 @@ a.moreActionsItem {
 }
 
 /* --- 내가 만든 투표 (list of polls this Steam ID created, opened from the ⋯ menu) --- */
-/* The shell every toolbar-opened panel shares (게임 추가, 스토어 국가, 동기화 코드, 내가 만든 투표):
+/* The shell every toolbar-opened panel shares (게임 추가, 스토어 국가, 기기 동기화, 내가 만든 투표):
    title + ✕ header with no rule under it. These and the poll bar sit in .mainArea's flex column,
    where margins add up instead of collapsing - so spacing is top-only (16px between panels; the
    list keeps its own 10px), and flex: none keeps several open panels from squeezing each other. */
@@ -2239,7 +2239,7 @@ a.pollBarBtn {
   text-decoration: none;
 }
 @media (max-width: 900px) {
-  /* .mainArea is a fixed 100vh column here, so a tall panel (동기화 코드, a long 내가 만든 투표)
+  /* .mainArea is a fixed 100vh column here, so a tall panel (기기 동기화, a long 내가 만든 투표)
      would leave the list no height at all - cap it and scroll inside, keeping the title + ✕ pinned. */
   .myPollsPanel {
     max-height: 50vh;
@@ -2463,7 +2463,10 @@ a.pollBarBtn {
   flex: 1 1 200px;
   min-width: 0;
   overflow-wrap: anywhere;
-  font: 12px/1.4 ui-monospace, Consolas, monospace;
+  font:
+    12px/1.4 ui-monospace,
+    Consolas,
+    monospace;
   padding: 6px 8px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.05);
@@ -2477,7 +2480,10 @@ a.pollBarBtn {
   border: 1px solid var(--line);
   background: transparent;
   color: inherit;
-  font: 12px/1.4 ui-monospace, Consolas, monospace;
+  font:
+    12px/1.4 ui-monospace,
+    Consolas,
+    monospace;
 }
 .syncNotice {
   margin: 8px 0;
@@ -2492,6 +2498,39 @@ a.pollBarBtn {
 .syncNotice.ok {
   background: rgba(47, 158, 107, 0.14);
   color: var(--good);
+}
+/* Sync panel: "코드로 연결", folded away under the Steam sign-in. */
+.syncMore {
+  margin-top: var(--space-sm);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-sm);
+}
+.syncMore > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+.syncMore > summary::-webkit-details-marker {
+  display: none;
+}
+.syncMore > summary:hover,
+.syncMore[open] > summary {
+  color: var(--text);
+}
+.syncMore > summary .fieldChevron {
+  margin-left: 0;
+  transform: rotate(45deg);
+}
+.syncMore[open] > summary .fieldChevron {
+  transform: rotate(-135deg);
+}
+.syncMore > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 /* Library tab: sync state that needs the user's attention, above the list. */
 .syncBanner {

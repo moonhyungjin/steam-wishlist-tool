@@ -26,14 +26,14 @@ test("opening another panel closes the previous one; picking the open one again 
   await setup(page);
   await menu(page, "국가 설정");
   await expect(panel(page, "스토어 국가")).toBeVisible();
-  await menu(page, "동기화 코드");
-  await expect(panel(page, "동기화 코드")).toBeVisible();
+  await menu(page, "기기 동기화");
+  await expect(panel(page, "기기 동기화")).toBeVisible();
   await expect(panel(page, "스토어 국가")).toHaveCount(0);
 
   await page.getByTitle("더보기").click();
-  await expect(page.locator(".moreActionsItem.open")).toHaveText(/동기화 코드/);
-  await page.locator(".moreActionsMenu").getByText("동기화 코드").click();
-  await expect(panel(page, "동기화 코드")).toHaveCount(0);
+  await expect(page.locator(".moreActionsItem.open")).toHaveText(/기기 동기화/);
+  await page.locator(".moreActionsMenu").getByText("기기 동기화").click();
+  await expect(panel(page, "기기 동기화")).toHaveCount(0);
 
   await menu(page, "게임 추가하기");
   await expect(panel(page, "게임 추가")).toBeVisible();
@@ -43,12 +43,12 @@ test("opening another panel closes the previous one; picking the open one again 
 
 test("library-only panels close when switching to the wishlist tab", async ({ page }) => {
   await setup(page);
-  await menu(page, "동기화 코드");
-  await expect(panel(page, "동기화 코드")).toBeVisible();
+  await menu(page, "기기 동기화");
+  await expect(panel(page, "기기 동기화")).toBeVisible();
   await page.getByRole("button", { name: "찜목록", exact: true }).click();
-  await expect(panel(page, "동기화 코드")).toHaveCount(0);
+  await expect(panel(page, "기기 동기화")).toHaveCount(0);
   await page.getByRole("button", { name: "라이브러리", exact: true }).click();
-  await expect(panel(page, "동기화 코드")).toHaveCount(0);
+  await expect(panel(page, "기기 동기화")).toHaveCount(0);
 });
 
 test("starting a poll closes the open panel; opening a panel keeps the poll", async ({ page }) => {
