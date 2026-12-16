@@ -330,7 +330,8 @@ export class SyncQueue {
     private persist: (state: QueueState) => boolean | void,
     private onLocked: () => void,
     initial: QueueState = { ops: [], paused: false },
-    private onConflict: (ops: SyncOp[]) => void = () => {},
+    // Keeps refused ops for the user; false (or a promise of it) = they could not be stored.
+    private onConflict: (ops: SyncOp[]) => boolean | void | Promise<boolean | void> = () => {},
   ) {
     this.pending = [...initial.ops];
     this.isPaused = initial.paused;
@@ -409,6 +410,8 @@ export class SyncQueue {
     }
     this.inFlight = true;
     this.again = false;
+    // Too-large actions that couldn't be kept, moved behind the rest during this flush.
+    const deferred = new Set<SyncOp>();
     try {
       while (this.pending.length && !this.isPaused) {
         const gen = this.generation;
@@ -433,9 +436,16 @@ export class SyncQueue {
             this.save();
             continue;
           }
-          this.pending.splice(0, length);
+          const kept = (await this.onConflict(batch)) !== false;
+          if (gen !== this.generation) continue;
+          const group = this.pending.splice(0, length);
+          // Couldn't be stored: it stays queued, behind everything else - which still goes out now.
+          if (!kept) {
+            this.pending.push(...group);
+            for (const op of group) deferred.add(op);
+          }
           this.save();
-          this.onConflict(batch);
+          if (deferred.has(this.pending[0])) break;
           continue;
         }
         this.budget = MAX_REQUEST_BYTES;
@@ -449,15 +459,23 @@ export class SyncQueue {
           return;
         }
         const conflicts = new Set(typeof result === "object" ? result.conflicts : []);
-        this.pending.splice(0, length);
         const refused: SyncOp[] = [];
         for (const op of batch) {
           if (conflicts.has(entryKey(op))) refused.push(op);
           else this.acked.push({ seq: ++this.seq, op });
         }
         if (this.acked.length > 2000) this.acked.splice(0, this.acked.length - 2000);
+        // Refused ops leave the queue only once they're kept for the user: until then they stay
+        // here and in storage, so a failed write - or the page closing while it waits for the
+        // conflict lock - loses nothing. Kept twice at worst (the list holds one per entry).
+        const kept = !refused.length || (await this.onConflict(refused)) !== false;
+        if (gen !== this.generation) continue;
+        const done = this.pending.splice(0, length);
+        // Not kept: sent again with the next flush (refused again, or applied if the entry is
+        // back at their base). Ops queued after them still go out in that same request.
+        if (!kept) this.pending.unshift(...done.filter((o) => conflicts.has(entryKey(o))));
         this.save();
-        if (refused.length) this.onConflict(refused);
+        if (!kept) break;
       }
     } finally {
       this.inFlight = false;

@@ -211,17 +211,19 @@ export function useSyncedData(steamId: string) {
     const kept = listConflicts(id);
     setConflicts(kept);
   }
-  async function onConflict(id: string, ops: SyncOp[]) {
+  // Returns whether the user's ops were stored (the queue drops them only then).
+  async function onConflict(id: string, ops: SyncOp[]): Promise<boolean> {
     const mine = ops.filter((o) => !o.auto);
-    if (mine.length) await withConflictLock(id, () => keepConflicts(id, mine));
-    if (!isActive(id)) return;
+    const kept = !mine.length || (await withConflictLock(id, () => keepConflicts(id, mine)));
+    if (!isActive(id)) return kept;
     refreshConflicts(id);
-    if (pullAfterConflictRef.current) return;
+    if (pullAfterConflictRef.current) return kept;
     pullAfterConflictRef.current = true;
     queueMicrotask(() => {
       pullAfterConflictRef.current = false;
       syncFromServerRef.current(id);
     });
+    return kept;
   }
   // Each op says what this tab believes the entry was (had/prev), so the server can tell an edit
   // of the current value from one made on top of something stale. Achievement results are Steam's
