@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Redis } from "@upstash/redis";
-import { getRedis } from "../../serverUtil";
+import { getRawRedis, getRedis } from "../../serverUtil";
 import { isSteamId64 } from "../../constants";
 import {
   SYNC_MAPS,
+  decideOps,
   emptyMaps,
+  entryKey,
   parseOp,
   parseOps,
+  type EntryState,
   type SyncMapName,
   type SyncMaps,
+  type SyncOp,
 } from "../../syncOps";
 import { TOKEN_RE, authorizeWrite, hashToken, linkState } from "../../syncAuth";
 import { redisKeys } from "../../redisKeys";
@@ -85,6 +89,58 @@ function decode(v: unknown): unknown {
   }
 }
 
+// The checked write: every touched field must still hold exactly the text this request read
+// (or still be absent), else nothing is written and the request reads and decides again. ARGV
+// comes in sixes: hash key, field, "1"/"0" (was present), the text read, then "set"/"del"/"keep"
+// and the new text. Values arrive JSON-encoded from JS and are written as-is (see SEED_SCRIPT).
+const CAS_SCRIPT = `
+for i = 1, #ARGV, 6 do
+  local cur = redis.call('HGET', ARGV[i], ARGV[i + 1])
+  if ARGV[i + 2] == '1' then
+    if cur ~= ARGV[i + 3] then return 0 end
+  elseif cur then return 0 end
+end
+for i = 1, #ARGV, 6 do
+  if ARGV[i + 4] == 'set' then redis.call('HSET', ARGV[i], ARGV[i + 1], ARGV[i + 5])
+  elseif ARGV[i + 4] == 'del' then redis.call('HDEL', ARGV[i], ARGV[i + 1]) end
+end
+return 1
+`;
+const CAS_ATTEMPTS = 5;
+
+// Applies ops that carry a base (see decideOps in app/syncOps.ts): read the touched fields as
+// stored text, decide in JS, then write only if none of them changed in between. Returns the
+// conflicted entries, or null if other writers kept winning the race (the client retries later).
+async function applyChecked(raw: Redis, steamId: string, ops: SyncOp[]): Promise<string[] | null> {
+  const touched = [...new Map(ops.map((o) => [entryKey(o), o])).values()];
+  for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
+    const tx = raw.multi();
+    for (const o of touched) tx.hget(mapKey(steamId, o.map), String(o.appid));
+    const texts = (await tx.exec()) as (string | null)[];
+    const read = new Map(touched.map((o, i) => [entryKey(o), texts[i]]));
+    const { outcomes, writes } = decideOps((map, appid): EntryState => {
+      const t = read.get(`${map}:${appid}`);
+      return t == null ? { has: false } : { has: true, value: decode(t) };
+    }, ops);
+    const conflicts = ops.filter((_, i) => outcomes[i] === "conflict").map(entryKey);
+    if (!writes.size) return conflicts;
+    const args = touched.flatMap((o) => {
+      const t = read.get(entryKey(o));
+      const w = writes.get(entryKey(o));
+      return [
+        mapKey(steamId, o.map),
+        String(o.appid),
+        t == null ? "0" : "1",
+        t ?? "",
+        !w ? "keep" : w.state.has ? "set" : "del",
+        w?.state.has ? JSON.stringify(w.state.value) : "",
+      ];
+    });
+    if (Number(await raw.eval(CAS_SCRIPT, [], args)) === 1) return conflicts;
+  }
+  return null;
+}
+
 async function readMaps(client: Redis, steamId: string): Promise<SyncMaps> {
   const tx = client.multi();
   for (const map of SYNC_MAPS) tx.hgetall(mapKey(steamId, map));
@@ -138,14 +194,22 @@ export async function POST(request: NextRequest) {
       { status: 403 },
     );
   await ensureRecord(client, steamId, true);
-  // One transaction, ops in request order - a set followed by a delete of the same entry in one
-  // batch ends deleted.
-  const tx = client.multi();
-  for (const o of ops) {
-    if (o.op === "set")
-      tx.hset(mapKey(steamId, o.map), { [String(o.appid)]: JSON.stringify(o.value) });
-    else tx.hdel(mapKey(steamId, o.map), String(o.appid));
+  if (!ops.length) return NextResponse.json({ ok: true, linked: true, dropped, conflicts: [] });
+  // A client from before base values sends none: its ops are written unconditionally, as they
+  // always were - one transaction, in request order (a set then a delete of one entry ends deleted).
+  if (ops.every((o) => o.had === undefined)) {
+    const tx = client.multi();
+    for (const o of ops) {
+      if (o.op === "set")
+        tx.hset(mapKey(steamId, o.map), { [String(o.appid)]: JSON.stringify(o.value) });
+      else tx.hdel(mapKey(steamId, o.map), String(o.appid));
+    }
+    await tx.exec();
+    return NextResponse.json({ ok: true, linked: true, dropped, conflicts: [] });
   }
-  await tx.exec();
-  return NextResponse.json({ ok: true, linked: true, dropped });
+  const raw = getRawRedis()!;
+  const conflicts = await applyChecked(raw, steamId, ops);
+  if (!conflicts)
+    return NextResponse.json({ error: "잠시 후 다시 시도해 주세요.", busy: true }, { status: 503 });
+  return NextResponse.json({ ok: true, linked: true, dropped, conflicts });
 }

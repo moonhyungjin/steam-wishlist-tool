@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-import { store, ttls } from "./redisMock";
+import { evalCalls, store, ttls } from "./redisMock";
 import { redisKeys } from "../app/redisKeys";
 
 vi.mock("@upstash/redis", () => import("./redisMock"));
@@ -247,5 +247,130 @@ describe("/api/sync per-entry ops", () => {
     await post(A, setStatus(1, "playing"));
     expect((await post(B, { ops: [{ map: "statusMap", appid: 1, op: "del" }] })).status).toBe(403);
     expect((await read()).statusMap).toEqual({ 1: "playing" });
+  });
+});
+
+describe("/api/sync checked writes (base values)", () => {
+  const op = (o: object) => ({ map: "statusMap", appid: 1, ...o });
+  const send = (...ops: object[]) => post(A, { ops });
+  const status = async () => (await (await get(A)).json()).statusMap;
+  beforeEach(async () => {
+    await send(op({ op: "set", value: "playing", had: false }));
+    evalCalls.cas = 0;
+  });
+
+  it("applies an op whose base matches, refuses one whose base is stale", async () => {
+    let res = await (
+      await send(op({ op: "set", value: "completed", had: true, prev: "playing" }))
+    ).json();
+    expect(res.conflicts).toEqual([]);
+    expect(await status()).toEqual({ 1: "completed" });
+    res = await (
+      await send(op({ op: "set", value: "dropped", had: true, prev: "playing" }))
+    ).json();
+    expect(res.conflicts).toEqual(["statusMap:1"]);
+    expect(await status()).toEqual({ 1: "completed" });
+  });
+
+  it("a delete follows the same rules, and an add expects the entry to be absent", async () => {
+    let res = await (await send(op({ op: "del", had: true, prev: "dropped" }))).json();
+    expect(res.conflicts).toEqual(["statusMap:1"]);
+    res = await (await send(op({ op: "set", value: "dropped", had: false }))).json();
+    expect(res.conflicts).toEqual(["statusMap:1"]);
+    res = await (await send(op({ op: "del", had: true, prev: "playing" }))).json();
+    expect(res.conflicts).toEqual([]);
+    expect(await status()).toEqual({});
+  });
+
+  it("a resend after a lost answer counts as applied, not as a conflict with itself", async () => {
+    const change = op({ op: "set", value: "completed", had: true, prev: "playing" });
+    await send(change);
+    const writes = evalCalls.cas;
+    const res = await (await send(change)).json();
+    expect(res.conflicts).toEqual([]);
+    expect(evalCalls.cas).toBe(writes); // nothing to write the second time
+    const del = op({ op: "del", had: true, prev: "completed" });
+    await send(del);
+    expect((await (await send(del)).json()).conflicts).toEqual([]);
+  });
+
+  it("tells absent from null (achievementMap stores null)", async () => {
+    const ach = { map: "achievementMap", appid: 7 };
+    const ACH = { achieved: 1, total: 2, percent: 50 };
+    await send({ ...ach, op: "set", value: null, had: false });
+    expect((await (await get(A)).json()).achievementMap).toEqual({ 7: null });
+    let res = await (await send({ ...ach, op: "set", value: ACH, had: false })).json();
+    expect(res.conflicts).toEqual(["achievementMap:7"]);
+    res = await (await send({ ...ach, op: "set", value: ACH, had: true, prev: null })).json();
+    expect(res.conflicts).toEqual([]);
+    await send({ ...ach, op: "del", had: true, prev: ACH });
+    res = await (await send({ ...ach, op: "set", value: ACH, had: true, prev: null })).json();
+    expect(res.conflicts).toEqual(["achievementMap:7"]); // absent is not null
+  });
+
+  it("compares objects by content, not key order", async () => {
+    const game = { appid: -5, name: "X", img: "" };
+    await send({ map: "manualGames", appid: -5, op: "set", value: game, had: false });
+    const res = await (
+      await send({
+        map: "manualGames",
+        appid: -5,
+        op: "set",
+        value: { ...game, name: "Y" },
+        had: true,
+        prev: { img: "", name: "X", appid: -5 },
+      })
+    ).json();
+    expect(res.conflicts).toEqual([]);
+  });
+
+  it("a group is all or nothing: one conflict holds back the rest of it", async () => {
+    const res = await (
+      await send(
+        {
+          map: "manualGames",
+          appid: -9,
+          op: "set",
+          value: { appid: -9, name: "Z" },
+          had: false,
+          grp: 1,
+        },
+        op({ op: "set", value: "dropped", had: true, prev: "completed", grp: 1 }),
+        { map: "starMap", appid: 2, op: "set", value: 4, had: false },
+      )
+    ).json();
+    expect(res.conflicts).toEqual(["manualGames:-9", "statusMap:1"]);
+    const data = await (await get(A)).json();
+    expect(data.manualGames).toEqual({});
+    expect(data.starMap).toEqual({ 2: 4 });
+  });
+
+  it("decides again when another write lands between the read and the write", async () => {
+    evalCalls.beforeCas = () =>
+      (store.get(redisKeys.syncMap(ID, "statusMap")) as Map<string, string>).set(
+        "1",
+        '"completed"',
+      );
+    const res = await (
+      await send(op({ op: "set", value: "dropped", had: true, prev: "playing" }))
+    ).json();
+    expect(evalCalls.cas).toBe(1); // the first try was refused; the second read decided "conflict"
+    expect(res.conflicts).toEqual(["statusMap:1"]);
+    expect(await status()).toEqual({ 1: "completed" });
+  });
+
+  it("ops without a base (older clients) are still written unconditionally", async () => {
+    const res = await (await send(op({ op: "set", value: "dropped" }))).json();
+    expect(res.conflicts).toEqual([]);
+    expect(evalCalls.cas).toBe(0);
+    expect(await status()).toEqual({ 1: "dropped" });
+  });
+
+  it("refuses a base that can't be checked: had without prev, or a non-boolean had", async () => {
+    const res = await (
+      await send(op({ op: "set", value: "dropped", had: true }), op({ op: "del", had: "yes" }))
+    ).json();
+    expect(res.dropped).toBe(2);
+    expect(await status()).toEqual({ 1: "playing" });
   });
 });
