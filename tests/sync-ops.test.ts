@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   SyncQueue,
   applyOps,
+  applyOpsChecked,
+  canonicalJson,
   compactOps,
   emptyMaps,
   missingEntriesAsOps,
+  parseOp,
+  MAX_OPS_PER_REQUEST,
   type SendResult,
   type SyncOp,
 } from "../app/syncOps";
@@ -21,38 +25,56 @@ const del = (appid: number, map: SyncOp["map"] = "statusMap"): SyncOp => ({
   op: "del",
 });
 
-// A fake server: applies what it receives in arrival order. Each send waits until the test
-// resolves it, so tests control exactly when (and with what result) a request "lands".
+// A fake server: applies what it receives in arrival order, by the real server's rules
+// (applyOpsChecked). Each send waits until the test resolves it, so tests control exactly when
+// (and with what result) a request "lands". "lost" = applied, but the answer never arrives.
 function fakeServer() {
   let maps = emptyMaps();
+  const received: SyncOp[][] = [];
   const waiting: { ops: SyncOp[]; resolve: (r: SendResult) => void }[] = [];
   return {
     get maps() {
       return maps;
     },
+    set maps(m) {
+      maps = m;
+    },
     get inFlight() {
       return waiting.length;
     },
+    received,
     send(ops: SyncOp[]) {
+      received.push(ops);
       return new Promise<SendResult>((resolve) => waiting.push({ ops, resolve }));
     },
-    async land(result: SendResult = "ok") {
+    async land(result: SendResult | "lost" = "ok") {
       const req = waiting.shift()!;
-      if (result === "ok") maps = applyOps(maps, req.ops);
-      req.resolve(result);
+      if (result === "ok" || result === "lost") {
+        const out = applyOpsChecked(maps, req.ops);
+        maps = out.maps;
+        req.resolve(result === "lost" ? "retry" : { conflicts: out.conflicts });
+      } else req.resolve(result);
       await new Promise((r) => setTimeout(r, 0));
     },
   };
 }
 const makeQueue = (server: ReturnType<typeof fakeServer>, onLocked = () => {}) => {
   const persisted: SyncOp[][] = [];
+  const conflicted: SyncOp[] = [];
   const q = new SyncQueue(
     (ops) => server.send(ops),
     (s) => persisted.push([...s.ops]),
     onLocked,
+    undefined,
+    (ops) => conflicted.push(...ops),
   );
-  return { q, persisted };
+  return { q, persisted, conflicted };
 };
+// A change as useSyncedData makes it: based on what the tab currently shows.
+const was = (op: SyncOp, prev?: unknown): SyncOp => ({
+  ...op,
+  ...(prev === undefined ? { had: false } : { had: true, prev }),
+});
 
 describe("SyncQueue", () => {
   it("sends one request at a time, so quick changes to one entry land in order", async () => {
@@ -204,8 +226,8 @@ describe("merging", () => {
     const server = emptyMaps();
     server.statusMap = { 2: "dropped" };
     expect(missingEntriesAsOps(local, server)).toEqual([
-      set(1, "playing"),
-      set(9, null, "achievementMap"),
+      { ...set(1, "playing"), had: false, auto: true },
+      { ...set(9, null, "achievementMap"), auto: true },
     ]);
   });
 
@@ -215,5 +237,192 @@ describe("merging", () => {
     const next = applyOps(maps, [del(1, "starMap"), set(2, 4, "starMap")]);
     expect(maps.starMap).toEqual({ 1: 3 });
     expect(next.starMap).toEqual({ 2: 4 });
+  });
+});
+
+describe("base values (compare-and-set)", () => {
+  it("compacting keeps the first base and the last result: 3 -> 4 -> 5 -> 2 is 'was 3, now 2'", () => {
+    const ops = [
+      was(set(1, 4, "starMap"), 3),
+      was(set(1, 5, "starMap"), 4),
+      was(set(1, 2, "starMap"), 5),
+    ];
+    expect(compactOps(ops)).toEqual([was(set(1, 2, "starMap"), 3)]);
+    const server = emptyMaps();
+    server.starMap = { 1: 3 };
+    const out = applyOpsChecked(server, compactOps(ops));
+    expect(out.conflicts).toEqual([]);
+    expect(out.maps.starMap).toEqual({ 1: 2 });
+  });
+
+  it("set -> delete -> set of one entry compacts to one op that still expects the original", () => {
+    const ops = [was(set(1, "playing")), was(del(1), "playing"), was(set(1, "dropped"))];
+    expect(compactOps(ops)).toEqual([was(set(1, "dropped"))]);
+    const back = [was(del(1), "playing"), was(set(1, "playing"))];
+    expect(compactOps(back)).toEqual([was(set(1, "playing"), "playing")]); // a no-op: duplicate
+    expect(applyOpsChecked(emptyMaps(), compactOps(back)).conflicts).toEqual(["statusMap:1"]);
+  });
+
+  it("an entry stays auto only if every change to it was automatic", () => {
+    const auto = { ...set(9, null, "achievementMap"), auto: true as const };
+    expect(compactOps([auto, auto])[0].auto).toBe(true);
+    expect(compactOps([auto, set(9, null, "achievementMap")])[0].auto).toBeUndefined();
+  });
+
+  it("compares values by content: key order doesn't matter, null isn't absent", () => {
+    expect(canonicalJson({ b: 1, a: [{ d: 2, c: null }] })).toBe(
+      canonicalJson({ a: [{ c: null, d: 2 }], b: 1 }),
+    );
+    const maps = emptyMaps();
+    maps.achievementMap = { 9: null };
+    // deleting what this tab thought was absent: the server's null is a real value -> conflict
+    expect(applyOpsChecked(maps, [was(del(9, "achievementMap"))]).conflicts).toEqual([
+      "achievementMap:9",
+    ]);
+    expect(applyOpsChecked(maps, [was(del(9, "achievementMap"), null)]).conflicts).toEqual([]);
+    expect(applyOpsChecked(maps, [was(set(9, { a: 1 }, "achievementMap"))]).conflicts).toEqual([
+      "achievementMap:9",
+    ]);
+  });
+
+  it("parses a base only when it is complete", () => {
+    expect(parseOp({ ...set(1, "playing"), had: true })).toBeNull();
+    expect(parseOp({ ...set(1, "playing"), had: 1 })).toBeNull();
+    expect(parseOp({ ...set(1, "playing"), grp: 1.5 })).toBeNull();
+    expect(parseOp({ ...set(1, "playing"), had: true, prev: null })).toEqual(
+      was(set(1, "playing"), null),
+    );
+    expect(parseOp({ ...del(1), had: false, auto: true })).toEqual(was(del(1))); // auto stays local
+  });
+});
+
+describe("SyncQueue with conflicts", () => {
+  it("resends a batch whose answer was lost as that same batch, and it counts as applied", async () => {
+    const server = fakeServer();
+    const { q, conflicted } = makeQueue(server);
+    q.enqueue([was(set(1, "playing"))]);
+    q.enqueue([was(set(1, "completed"), "playing")]); // queued behind the unanswered request
+    await server.land("lost");
+    expect(server.maps.statusMap).toEqual({ 1: "playing" });
+    void q.flush();
+    expect(server.received.at(-1)).toEqual([was(set(1, "playing"))]); // not merged with the next
+    await server.land();
+    await server.land();
+    expect(conflicted).toEqual([]);
+    expect(server.maps.statusMap).toEqual({ 1: "completed" });
+    expect(q.size).toBe(0);
+  });
+
+  it("a change made while its entry's request is in flight applies after it", async () => {
+    const server = fakeServer();
+    const { q, conflicted } = makeQueue(server);
+    q.enqueue([was(set(5, 3, "starMap"))]);
+    q.enqueue([was(set(5, 4, "starMap"), 3)]);
+    q.enqueue([was(set(5, 5, "starMap"), 4)]);
+    await server.land();
+    expect(server.received.at(-1)).toEqual([was(set(5, 5, "starMap"), 3)]); // 3 -> 4 -> 5 merged
+    await server.land();
+    expect(conflicted).toEqual([]);
+    expect(server.maps.starMap).toEqual({ 5: 5 });
+  });
+
+  it("a stale offline change is handed back as a conflict, never counted as saved", async () => {
+    const server = fakeServer();
+    server.maps = applyOps(emptyMaps(), [set(1, "completed")]); // another device changed it
+    const { q, conflicted } = makeQueue(server);
+    q.enqueue([was(set(1, "dropped"), "playing"), was(set(2, 4, "starMap"))]);
+    await server.land();
+    expect(conflicted).toEqual([was(set(1, "dropped"), "playing")]);
+    expect(server.maps.statusMap).toEqual({ 1: "completed" }); // only that entry keeps the server's
+    expect(server.maps.starMap).toEqual({ 2: 4 }); // the rest applied normally
+    expect(q.opsSince(0)).toEqual([was(set(2, 4, "starMap"))]); // not replayed over a pull
+  });
+
+  it("a later change to a conflicted entry doesn't slip through on the stale base", async () => {
+    const server = fakeServer();
+    server.maps = applyOps(emptyMaps(), [set(1, "completed")]);
+    const { q, conflicted } = makeQueue(server);
+    q.enqueue([was(set(1, "dropped"), "playing")]);
+    q.enqueue([was(set(1, "playing"), "dropped")]); // made on top of the doomed change
+    await server.land();
+    await server.land();
+    expect(conflicted.map((o) => (o.op === "set" ? o.value : null))).toEqual([
+      "dropped",
+      "playing",
+    ]);
+    expect(server.maps.statusMap).toEqual({ 1: "completed" });
+  });
+
+  it("a multi-map change (manual game) is all or nothing", async () => {
+    const server = fakeServer();
+    server.maps = applyOps(emptyMaps(), [set(-3, "gog", "manualPlatform")]);
+    const { q, conflicted } = makeQueue(server);
+    q.enqueue([
+      { ...was(set(-3, { appid: -3, name: "X" }, "manualGames")), grp: 7 },
+      { ...was(set(-3, "epic", "manualPlatform")), grp: 7 },
+    ]);
+    await server.land();
+    expect(conflicted).toHaveLength(2);
+    expect(server.maps.manualGames).toEqual({});
+    expect(server.maps.manualPlatform).toEqual({ [-3]: "gog" });
+  });
+
+  it("splits batches between user actions, and a change across the split still applies", async () => {
+    const server = fakeServer();
+    const conflicted: SyncOp[] = [];
+    const filler = Array.from({ length: MAX_OPS_PER_REQUEST - 2 }, (_, i) =>
+      was(set(100 + i, 1, "starMap")),
+    );
+    // a queue left behind by a tab that was offline (persisted ops aren't compacted)
+    const ops = [
+      ...filler,
+      was(set(1, 2, "starMap")), // last op of the first batch
+      { ...was(set(-3, { appid: -3, name: "X" }, "manualGames")), grp: 1 },
+      { ...was(set(-3, "epic", "manualPlatform")), grp: 1 }, // would straddle the boundary
+      was(set(1, 3, "starMap"), 2),
+    ];
+    const q = new SyncQueue(
+      (o) => server.send(o),
+      () => {},
+      () => {},
+      { ops, paused: false },
+      (o) => conflicted.push(...o),
+    );
+    void q.flush();
+    expect(server.received[0]).toHaveLength(MAX_OPS_PER_REQUEST - 1);
+    await server.land();
+    expect(server.received[1].map((o) => o.map)).toEqual([
+      "manualGames",
+      "manualPlatform",
+      "starMap",
+    ]);
+    await server.land();
+    expect(conflicted).toEqual([]);
+    expect(server.maps.starMap[1]).toBe(3);
+  });
+
+  it("absorbs another tab's leftover queue, held if it was held", async () => {
+    const server = fakeServer();
+    const { q } = makeQueue(server);
+    q.absorb({ ops: [was(set(4, "playing"))], paused: true });
+    expect(q.paused).toBe(true);
+    expect(q.opsSince(0)).toEqual([was(set(4, "playing"))]);
+    expect(server.inFlight).toBe(0);
+  });
+
+  // KNOWN LIMIT (ABA): the server keeps no record of deletions, so "absent" now looks the same as
+  // "never had it". A change made offline against an empty entry still lands after another device
+  // set and then removed that entry - the removal is undone. See docs in the final report.
+  it("KNOWN LIMIT: an offline add against an entry deleted elsewhere brings it back", async () => {
+    const server = fakeServer();
+    const { q: a, conflicted } = makeQueue(server);
+    a.pause(); // device A offline
+    a.enqueue([was(set(1, "playing"))]);
+    server.maps = applyOps(server.maps, [set(1, "completed")]); // device B adds...
+    server.maps = applyOps(server.maps, [del(1)]); // ...and removes it
+    a.resume();
+    await server.land();
+    expect(conflicted).toEqual([]);
+    expect(server.maps.statusMap).toEqual({ 1: "playing" }); // resurrected
   });
 });

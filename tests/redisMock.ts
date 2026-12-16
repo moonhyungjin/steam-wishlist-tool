@@ -6,6 +6,9 @@
 export const store = new Map<string, unknown>();
 // Seconds each key was last given by EXPIRE (no clock: only whether and what was set).
 export const ttls = new Map<string, number>();
+// How often the sync route's checked write ran, and a hook a test can use to change the store
+// right before it (another request winning the race).
+export const evalCalls = { cas: 0, beforeCas: null as null | (() => void) };
 const hash = (k: string) => {
   if (!store.has(k)) store.set(k, new Map<string, string>());
   return store.get(k) as Map<string, string>;
@@ -119,6 +122,10 @@ const commands = {
     for (const f of fields) hash(k).delete(f);
     return 1;
   },
+  // The stored text, as the raw client reads it.
+  async hget(k: string, f: string) {
+    return (store.get(k) as Map<string, string> | undefined)?.get(f) ?? null;
+  },
   async hgetall(k: string) {
     const h = store.get(k) as Map<string, string> | undefined;
     return h?.size ? Object.fromEntries([...h].map(([f, v]) => [f, parse(v)])) : null;
@@ -127,6 +134,22 @@ const commands = {
   // for a key without one. SEED_SCRIPT (sync route): skip if the marker exists, else write the
   // (key, field, value) triples and set the marker - all at once, as Redis would.
   async eval(script: string, keys: string[], args: string[]) {
+    // The sync route's checked write: (key, field, had, text, action, new text) sixes.
+    if (script.includes("'HGET'")) {
+      evalCalls.cas++;
+      const hook = evalCalls.beforeCas;
+      evalCalls.beforeCas = null;
+      hook?.();
+      for (let i = 0; i < args.length; i += 6) {
+        const cur = (store.get(args[i]) as Map<string, string> | undefined)?.get(args[i + 1]);
+        if (args[i + 2] === "1" ? cur !== args[i + 3] : cur !== undefined) return 0;
+      }
+      for (let i = 0; i < args.length; i += 6) {
+        if (args[i + 4] === "set") hash(args[i]).set(args[i + 1], args[i + 5]);
+        else if (args[i + 4] === "del") hash(args[i]).delete(args[i + 1]);
+      }
+      return 1;
+    }
     // The poll vote's compare-and-set (raw client: ARGV[1] is the text that was read).
     if (script.includes("~= ARGV[1]")) {
       if (raw(store.get(keys[0])) !== args[0]) return 0;

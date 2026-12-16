@@ -18,9 +18,19 @@ export type SyncMaps = Record<SyncMapName, Record<number, unknown>>;
 
 // "del" is its own op kind rather than "set to null" because null is a real value in
 // achievementMap ("checked, this game has no achievements").
+//
+// had/prev: what the sending tab believed the entry was before this change - had: false = no
+// entry at all, had: true with prev = that value (prev may be null). The server applies the op
+// only if the entry still is that (or already is the op's result); otherwise it's a conflict and
+// the server's value stays. An op without `had` applies unconditionally: what older clients send,
+// and achievement results, which are copies of Steam's data rather than something the user typed.
+// grp: ops made by one user action (adding a manual game sets two maps) - if one of them
+// conflicts, none of them is applied. auto: never sent - a catch-up/first-upload op, whose
+// conflict just means the server already has a value (it wins, nothing to show the user).
+type OpBase = { had?: boolean; prev?: unknown; grp?: number; auto?: true };
 export type SyncOp =
-  | { map: SyncMapName; appid: number; op: "set"; value: unknown }
-  | { map: SyncMapName; appid: number; op: "del" };
+  | ({ map: SyncMapName; appid: number; op: "set"; value: unknown } & OpBase)
+  | ({ map: SyncMapName; appid: number; op: "del" } & OpBase);
 
 // Big enough for one achievement chunk (ACHIEVEMENT_CHUNK = 100) plus a first-sync upload in a few
 // requests; the client batches to MAX_OPS_PER_REQUEST.
@@ -64,13 +74,30 @@ function validValue(map: SyncMapName, v: unknown): boolean {
 // One op in canonical form, or null if it's malformed.
 export function parseOp(o: unknown): SyncOp | null {
   if (!o || typeof o !== "object") return null;
-  const { map, appid, op, value } = o as Record<string, unknown>;
+  const raw = o as Record<string, unknown>;
+  const { map, appid, op, value, had, grp } = raw;
   if (!SYNC_MAPS.includes(map as SyncMapName)) return null;
   // Manually-added non-Steam games use negative ids (see ManualAddPanel).
   if (!Number.isSafeInteger(appid) || appid === 0) return null;
-  if (op === "del") return { map: map as SyncMapName, appid: appid as number, op };
+  // The base is optional (older clients), but when given it must be complete: had: true without a
+  // prev, or a had that isn't a boolean, can't be checked against anything.
+  const base: OpBase = {};
+  if (had !== undefined) {
+    if (typeof had !== "boolean") return null;
+    base.had = had;
+    if (had) {
+      if (!("prev" in raw) || JSON.stringify(raw.prev ?? null).length > MAX_MANUAL_GAME_BYTES)
+        return null;
+      base.prev = raw.prev;
+    }
+  }
+  if (grp !== undefined) {
+    if (!Number.isSafeInteger(grp)) return null;
+    base.grp = grp as number;
+  }
+  if (op === "del") return { map: map as SyncMapName, appid: appid as number, op, ...base };
   if (op === "set" && validValue(map as SyncMapName, value))
-    return { map: map as SyncMapName, appid: appid as number, op, value };
+    return { map: map as SyncMapName, appid: appid as number, op, value, ...base };
   return null;
 }
 
@@ -104,13 +131,17 @@ export function applyOps(maps: SyncMaps, ops: SyncOp[]): SyncMaps {
 }
 
 // Every entry of `local` as a set op - the first upload into a record that doesn't exist yet.
+// Each expects the server to have no entry (had: false), so one that got a value meanwhile keeps
+// it; marked auto, since that isn't a conflict worth showing.
 export function allEntriesAsOps(local: SyncMaps): SyncOp[] {
   return SYNC_MAPS.flatMap((map) =>
-    Object.entries(local[map]).map(([id, value]) => ({
+    Object.entries(local[map]).map(([id, value]): SyncOp => ({
       map,
       appid: Number(id),
-      op: "set" as const,
+      op: "set",
       value,
+      ...(map === "achievementMap" ? {} : { had: false }),
+      auto: true,
     })),
   );
 }
@@ -122,26 +153,149 @@ export function missingEntriesAsOps(local: SyncMaps, server: SyncMaps): SyncOp[]
   return allEntriesAsOps(local).filter((o) => !(o.appid in server[o.map]));
 }
 
-export type SendResult = "ok" | "locked" | "retry";
+export const entryKey = (o: { map: string; appid: number }) => `${o.map}:${o.appid}`;
 
-// What a queue persists: its unconfirmed ops, and whether it is paused (see SyncQueue).
-export type QueueState = { ops: SyncOp[]; paused: boolean };
+// "ok" plus the entries the server refused as conflicts (entryKey; the batch has one op per
+// entry), "locked" = this browser may not write, "retry" = unknown whether it was applied.
+export type SendResult = "ok" | "locked" | "retry" | { conflicts: string[] };
 
-// Keeps only the last op per entry, in the order those last ops were made. Ops on different
-// entries are independent, so the result leaves the record exactly as the full list would - and a
-// multi-op change (adding a manual game sets two maps) keeps all its parts, since each part is
-// the last op on its own entry.
+// What a queue persists: its unconfirmed ops, whether it is paused (see SyncQueue), and how many
+// of the first ops went out in a request whose answer never came (they're resent as that same
+// batch, so the server can recognize them as already applied).
+export type QueueState = { ops: SyncOp[]; paused: boolean; sent?: number };
+
+// One op per entry, in the order each entry was last changed. The merged op keeps the FIRST op's
+// base and the LAST op's result: 3 -> 4 -> 5 -> 2 becomes "was 3, now 2", which the server applies
+// while it still holds 3. Keeping "was 5" would make a perfectly normal edit look like a conflict.
+// If the first op had no base (unconditional), neither does the merged one.
 export function compactOps(ops: SyncOp[]): SyncOp[] {
+  const first = new Map<string, SyncOp>();
   const last = new Map<string, number>();
-  ops.forEach((o, i) => last.set(`${o.map}:${o.appid}`, i));
-  return ops.filter((o, i) => last.get(`${o.map}:${o.appid}`) === i);
+  const user = new Set<string>();
+  ops.forEach((o, i) => {
+    const k = entryKey(o);
+    if (!first.has(k)) first.set(k, o);
+    last.set(k, i);
+    if (!o.auto) user.add(k);
+  });
+  const out: SyncOp[] = [];
+  ops.forEach((o, i) => {
+    const k = entryKey(o);
+    if (last.get(k) !== i) return;
+    const f = first.get(k)!;
+    const merged = { ...o } as SyncOp & OpBase;
+    delete merged.had;
+    delete merged.prev;
+    if (f.had !== undefined) {
+      merged.had = f.had;
+      if (f.had) merged.prev = f.prev;
+    }
+    // auto only if every op on the entry was automatic - a user edit in between is the user's
+    if (user.has(k)) delete merged.auto;
+    out.push(merged);
+  });
+  return out;
+}
+
+// JSON with object keys sorted, so two equal values compare equal however they were built (a
+// Game object put together in a different key order is still the same game).
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
+  if (v && typeof v === "object")
+    return `{${Object.keys(v)
+      .sort()
+      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  return JSON.stringify(v) ?? "null";
+}
+
+// An entry's state: absent, or present with a value (which may be null).
+export type EntryState = { has: false } | { has: true; value: unknown };
+const sameState = (a: EntryState, b: EntryState) =>
+  a.has === b.has &&
+  (!a.has || canonicalJson(a.value) === canonicalJson((b as { value: unknown }).value));
+const resultOf = (o: SyncOp): EntryState =>
+  o.op === "set" ? { has: true, value: o.value } : { has: false };
+const baseOf = (o: SyncOp): EntryState => (o.had ? { has: true, value: o.prev } : { has: false });
+
+export type OpOutcome = "applied" | "duplicate" | "conflict";
+
+// The server's rule for a batch, shared with the tests' stand-in server so they can't drift apart.
+// For each op, in order, against the entry as it stands (earlier ops in the batch included):
+//   already the op's result          -> "duplicate" (a resend of something applied - nothing to do)
+//   no base, or still the op's base  -> "applied"
+//   anything else                    -> "conflict" (the entry stays as it is)
+// If any op of a group conflicts, the group's other ops aren't applied either; that can turn later
+// ops into conflicts too, hence the loop. `writes` is the final state of each entry that changed.
+export function decideOps(
+  read: (map: SyncMapName, appid: number) => EntryState,
+  ops: SyncOp[],
+): {
+  outcomes: OpOutcome[];
+  writes: Map<string, { map: SyncMapName; appid: number; state: EntryState }>;
+} {
+  const blocked = new Set<number>();
+  for (;;) {
+    const state = new Map<string, EntryState>();
+    const current = (o: SyncOp) => state.get(entryKey(o)) ?? read(o.map, o.appid);
+    const outcomes = ops.map((o): OpOutcome => {
+      const cur = current(o);
+      if (sameState(cur, resultOf(o))) return "duplicate";
+      if (o.grp !== undefined && blocked.has(o.grp)) return "conflict";
+      if (o.had === undefined || sameState(cur, baseOf(o))) {
+        state.set(entryKey(o), resultOf(o));
+        return "applied";
+      }
+      return "conflict";
+    });
+    const newlyBlocked = ops.filter(
+      (o, i) => outcomes[i] === "conflict" && o.grp !== undefined && !blocked.has(o.grp),
+    );
+    if (newlyBlocked.length) {
+      for (const o of newlyBlocked) blocked.add(o.grp!);
+      continue;
+    }
+    const writes = new Map<string, { map: SyncMapName; appid: number; state: EntryState }>();
+    for (const o of ops) {
+      const k = entryKey(o);
+      const s = state.get(k);
+      if (s && !sameState(s, read(o.map, o.appid)))
+        writes.set(k, { map: o.map, appid: o.appid, state: s });
+    }
+    return { outcomes, writes };
+  }
+}
+
+// decideOps applied to plain maps: what the tests' stand-in server does with a request.
+export function applyOpsChecked(
+  maps: SyncMaps,
+  ops: SyncOp[],
+): { maps: SyncMaps; conflicts: string[] } {
+  const { outcomes, writes } = decideOps(
+    (map, appid) => (appid in maps[map] ? { has: true, value: maps[map][appid] } : { has: false }),
+    ops,
+  );
+  const next = applyOps(
+    maps,
+    [...writes.values()].map((w): SyncOp =>
+      w.state.has
+        ? { map: w.map, appid: w.appid, op: "set", value: w.state.value }
+        : { map: w.map, appid: w.appid, op: "del" },
+    ),
+  );
+  return { maps: next, conflicts: ops.filter((_, i) => outcomes[i] === "conflict").map(entryKey) };
 }
 
 // The device's outgoing ops, sent one request at a time in the order they were made, so two
 // quick changes to the same entry can't reach the server out of order. An op leaves the queue
-// only once the server has confirmed it. A pull replays opsSince(mark) on top of what the server
-// returned: everything still unconfirmed, plus anything confirmed after the pull's GET left - the
-// server may have read the record before that op landed.
+// only once the server has answered for it - applied, or refused as a conflict (handed to
+// onConflict, never counted as saved). A pull replays opsSince(mark) on top of what the server
+// returned: everything still unconfirmed, plus anything applied after the pull's GET left.
+//
+// Each request is compacted (one op per entry) and, if its answer never arrives, the very same
+// ops are resent as one batch before anything newer: the server then sees each entry already at
+// the op's result and counts it as applied, instead of a conflict with its own earlier write.
 //
 // When the server refuses this browser (it isn't linked to the record), the queue pauses instead of
 // dropping its ops: they stay on this device and keep being replayed over every pull, so the
@@ -154,15 +308,19 @@ export class SyncQueue {
   private inFlight = false;
   private generation = 0;
   private isPaused: boolean;
+  // How many of the first pending ops went out without an answer (see the class comment).
+  private sent: number;
 
   constructor(
     private send: (ops: SyncOp[]) => Promise<SendResult>,
     private persist: (state: QueueState) => void,
     private onLocked: () => void,
     initial: QueueState = { ops: [], paused: false },
+    private onConflict: (ops: SyncOp[]) => void = () => {},
   ) {
     this.pending = [...initial.ops];
     this.isPaused = initial.paused;
+    this.sent = Math.min(initial.sent ?? 0, this.pending.length);
   }
 
   get size() {
@@ -173,17 +331,48 @@ export class SyncQueue {
   }
 
   private save() {
-    this.persist({ ops: this.pending, paused: this.isPaused });
+    this.persist({ ops: this.pending, paused: this.isPaused, sent: this.sent });
+  }
+
+  // Held ops can pile up for a long time - keep one per entry, but never merge into the ops of an
+  // unanswered request (the server may already have applied them).
+  private compactHeld() {
+    if (this.inFlight) return;
+    this.pending = [
+      ...this.pending.slice(0, this.sent),
+      ...compactOps(this.pending.slice(this.sent)),
+    ];
   }
 
   enqueue(ops: SyncOp[]) {
     if (!ops.length) return;
     this.pending.push(...ops);
-    // Held ops can pile up for a long time - keep one per entry. Not while a request is out: its
-    // batch is the head of the list and is removed by position when it's confirmed.
-    if (this.isPaused && !this.inFlight) this.pending = compactOps(this.pending);
+    if (this.isPaused) this.compactHeld();
     this.save();
     void this.flush();
+  }
+
+  // Another tab's leftover queue (it was closed with ops unsent): appended, and held if it was.
+  absorb(state: QueueState) {
+    if (!state.ops.length && !state.paused) return;
+    this.pending.push(...state.ops);
+    if (state.paused) this.isPaused = true;
+    this.save();
+    void this.flush();
+  }
+
+  // The next request's ops: the unanswered ones again, or up to MAX_OPS_PER_REQUEST without
+  // cutting a group (one user action) in two.
+  private nextBatchLength(): number {
+    if (this.sent) return this.sent;
+    let n = Math.min(MAX_OPS_PER_REQUEST, this.pending.length);
+    const grp = this.pending[n - 1]?.grp;
+    if (n < this.pending.length && grp !== undefined && this.pending[n]?.grp === grp) {
+      while (n > 1 && this.pending[n - 1].grp === grp) n--;
+      if (n === 1 && this.pending[0].grp === grp)
+        n = Math.min(MAX_OPS_PER_REQUEST, this.pending.length);
+    }
+    return n;
   }
 
   async flush() {
@@ -192,21 +381,33 @@ export class SyncQueue {
     try {
       while (this.pending.length && !this.isPaused) {
         const gen = this.generation;
-        const batch = this.pending.slice(0, MAX_OPS_PER_REQUEST);
+        const length = this.nextBatchLength();
+        const batch = compactOps(this.pending.slice(0, length));
+        this.sent = length;
+        this.save();
         const result = await this.send(batch).catch((): SendResult => "retry");
         if (gen !== this.generation) continue; // cleared while in flight - nothing to remove
         if (result === "retry") break;
+        this.sent = 0;
         if (result === "locked") {
+          // Refused outright, so nothing was applied.
           this.isPaused = true;
-          this.pending = compactOps(this.pending);
+          this.inFlight = false;
+          this.compactHeld();
           this.save();
           this.onLocked();
-          break;
+          return;
         }
-        this.pending.splice(0, batch.length);
-        for (const op of batch) this.acked.push({ seq: ++this.seq, op });
+        const conflicts = new Set(typeof result === "object" ? result.conflicts : []);
+        this.pending.splice(0, length);
+        const refused: SyncOp[] = [];
+        for (const op of batch) {
+          if (conflicts.has(entryKey(op))) refused.push(op);
+          else this.acked.push({ seq: ++this.seq, op });
+        }
         if (this.acked.length > 2000) this.acked.splice(0, this.acked.length - 2000);
         this.save();
+        if (refused.length) this.onConflict(refused);
       }
     } finally {
       this.inFlight = false;
@@ -240,6 +441,7 @@ export class SyncQueue {
   clear() {
     this.generation++;
     this.pending = [];
+    this.sent = 0;
     this.isPaused = false;
     this.save();
   }
