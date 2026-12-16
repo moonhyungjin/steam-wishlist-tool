@@ -1,6 +1,6 @@
 import { TOKEN_RE, syncKeyPrefix } from "../../../syncAuth";
 
-export { getRedis } from "../../../serverUtil";
+export { getRedis, incrInWindow } from "../../../serverUtil";
 
 // One sign-in attempt, between /start and /callback: which account it is for and which browser
 // token gets authorized if Steam confirms it. Single use, gone after 10 minutes.

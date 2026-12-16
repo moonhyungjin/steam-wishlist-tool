@@ -4,6 +4,8 @@
 // Hashes live in the same map as Map<field, string>; hgetall JSON-parses values the way Upstash's
 // automatic deserialization does.
 export const store = new Map<string, unknown>();
+// Seconds each key was last given by EXPIRE (no clock: only whether and what was set).
+export const ttls = new Map<string, number>();
 const hash = (k: string) => {
   if (!store.has(k)) store.set(k, new Map<string, string>());
   return store.get(k) as Map<string, string>;
@@ -27,12 +29,18 @@ const commands = {
   async exists(k: string) {
     return store.has(k) ? 1 : 0;
   },
-  async expire() {
+  async expire(k: string, seconds: number) {
+    if (!store.has(k)) return 0;
+    ttls.set(k, seconds);
     return 1;
+  },
+  async ttl(k: string) {
+    return !store.has(k) ? -2 : (ttls.get(k) ?? -1);
   },
   async del(...keys: string[]) {
     let n = 0;
     for (const k of keys) if (store.delete(k)) n++;
+    for (const k of keys) ttls.delete(k);
     return n;
   },
   async getdel(k: string) {
@@ -72,7 +80,7 @@ const commands = {
     const n = sorted.length;
     const from = start < 0 ? Math.max(0, n + start) : start;
     const to = stop < 0 ? n + stop : Math.min(stop, n - 1);
-    const picked = sorted.slice(from, to + 1);
+    const picked = to < from ? [] : sorted.slice(from, to + 1);
     return opts?.withScores ? picked.flat() : picked.map(([m]) => m);
   },
   async zrem(k: string, ...members: string[]) {
@@ -107,9 +115,15 @@ const commands = {
     const h = store.get(k) as Map<string, string> | undefined;
     return h?.size ? Object.fromEntries([...h].map(([f, v]) => [f, parse(v)])) : null;
   },
-  // Stands in for the route's one Lua script (SEED_SCRIPT): skip if the marker exists, else write
-  // the (key, field, value) triples and set the marker - all at once, as Redis would.
-  async eval(_script: string, keys: string[], args: string[]) {
+  // Stands in for the app's Lua scripts, picked by their text. incrInWindow: INCR, then a window
+  // for a key without one. SEED_SCRIPT (sync route): skip if the marker exists, else write the
+  // (key, field, value) triples and set the marker - all at once, as Redis would.
+  async eval(script: string, keys: string[], args: string[]) {
+    if (script.includes("'INCR'")) {
+      const n = await commands.incr(keys[0]);
+      if ((await commands.ttl(keys[0])) < 0) await commands.expire(keys[0], Number(args[0]));
+      return n;
+    }
     if (store.has(keys[0])) return 0;
     for (let i = 1; i < args.length; i += 3) hash(args[i]).set(args[i + 1], args[i + 2]);
     store.set(keys[0], parse(args[0]));

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-import { store } from "./redisMock";
+import { store, ttls } from "./redisMock";
 
 vi.mock("@upstash/redis", () => import("./redisMock"));
 process.env.UPSTASH_REDIS_REST_URL = "http://fake";
@@ -33,7 +33,10 @@ const get = (token?: string) =>
     }),
   );
 
-beforeEach(() => store.clear());
+beforeEach(() => {
+  store.clear();
+  ttls.clear();
+});
 
 const DAYS_91 = 91 * 24 * 60 * 60 * 1000;
 // Backdates a token's last write.

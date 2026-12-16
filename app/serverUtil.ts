@@ -25,6 +25,18 @@ export function getRawRedis(): Redis | null {
   return rawRedis;
 }
 
+// A counter for a fixed window: INCR and the window's EXPIRE in one script, so no failure between
+// them can leave a counter that never expires. TTL < 0 also covers a key left without one by the
+// old two-call version: its next hit gives it a window, so it can't block forever.
+const INCR_IN_WINDOW_SCRIPT = `
+local n = redis.call('INCR', KEYS[1])
+if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+return n
+`;
+export async function incrInWindow(client: Redis, key: string, seconds: number): Promise<number> {
+  return Number(await client.eval(INCR_IN_WINDOW_SCRIPT, [key], [String(seconds)]));
+}
+
 export const jsonError = (error: string, status: number) =>
   NextResponse.json({ error }, { status });
 

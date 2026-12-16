@@ -8,6 +8,7 @@ import {
   NONCE_COOKIE,
   PENDING_TTL_SECONDS,
   getRedis,
+  incrInWindow,
   pendingKey,
   type PendingLink,
 } from "../shared";
@@ -45,8 +46,7 @@ export async function POST(request: NextRequest) {
 
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
   const rateKey = `${syncKeyPrefix()}ratelimit:steamlogin:${ip}`;
-  const attempts = await client.incr(rateKey);
-  if (attempts === 1) await client.expire(rateKey, RATE_WINDOW_SECONDS);
+  const attempts = await incrInWindow(client, rateKey, RATE_WINDOW_SECONDS);
   if (attempts > RATE_LIMIT)
     return NextResponse.json({ error: "잠시 후 다시 시도해 주세요." }, { status: 429 });
 
