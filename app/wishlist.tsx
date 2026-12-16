@@ -123,12 +123,36 @@ export default function Wishlist() {
       setSigningIn(false);
     }
   }
-  // Everything tied to the previous account besides the synced maps - passed to
-  // resetPerAccountStateIfIdChanged so the old avatar/name doesn't linger while the new profile loads.
-  function clearProfileForAccountChange() {
+  // Everything tied to the previous account besides the synced maps (which
+  // resetPerAccountStateIfIdChanged clears itself, keeping each account's unsent changes and
+  // conflicts under that account): its profile card, both tabs' lists - the one not being loaded
+  // would otherwise keep showing the old account - and their caches, so a reload can't bring them
+  // back either - and a sign-in notice about the previous account. Whichever way the account
+  // changes: an id typed in, or a Steam sign-in (which then shows its own notice).
+  function clearForAccountChange(id: string) {
     setProfile(null);
     setProfileError("");
+    setSignInNotice(null);
+    setWlItems([]);
+    setWlGames({});
+    setWlProgress({ done: 0, total: 0 });
+    setWlFetchedOnce(false);
+    setWlLoading(false);
+    setWlError("");
+    setLibItems([]);
+    setLibGames({});
+    setLibProgress({ done: 0, total: 0 });
+    setLibFetchedOnce(false);
+    setLibLoading(false);
+    setLibError("");
+    for (const key of [WISHLIST_CACHE_KEY, LIBRARY_CACHE_KEY])
+      try {
+        if (JSON.parse(localStorage.getItem(key) ?? "null")?.steamId !== id)
+          localStorage.removeItem(key);
+      } catch {}
   }
+  const resetForAccount = (id: string) =>
+    resetPerAccountStateIfIdChanged(id, () => clearForAccountChange(id));
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileError, setProfileError] = useState("");
   const [profileLoading, setProfileLoading] = useState(false);
@@ -578,22 +602,27 @@ export default function Wishlist() {
       countryRef.current = savedCountry;
       if (savedCountry !== DEFAULT_COUNTRY) setCountry(savedCountry);
       const wl = JSON.parse(localStorage.getItem(WISHLIST_CACHE_KEY) ?? "null");
+      const lib = JSON.parse(localStorage.getItem(LIBRARY_CACHE_KEY) ?? "null");
       if (!savedId && wl?.steamId) setSteamId(wl.steamId);
+      // The account this page opens on; a cache of any other account isn't shown under it (left
+      // from before an account switch cleared such caches).
+      const restoredId = linkReturn?.steamId || savedId || wl?.steamId || lib?.steamId;
       // A cache written before regions existed has no `country` and was necessarily KR. Prices in
       // it are only usable for the same region. The library cache is kept across a region change
       // (its names, images and playtime don't depend on it) with its prices blanked instead.
       const wlCacheValid =
         wl?.version === CACHE_VERSION &&
         Array.isArray(wl?.items) &&
+        wl?.steamId === restoredId &&
         (wl?.country ?? DEFAULT_COUNTRY) === savedCountry;
       if (wlCacheValid) {
         setWlItems(wl.items);
         setWlProgress({ done: wl.items.length, total: wl.items.length });
         if (wl.games) setWlGames(wl.games);
       }
-      const lib = JSON.parse(localStorage.getItem(LIBRARY_CACHE_KEY) ?? "null");
       if (!savedId && !wl?.steamId && lib?.steamId) setSteamId(lib.steamId);
-      const libCacheValid = lib?.version === CACHE_VERSION && Array.isArray(lib?.items);
+      const libCacheValid =
+        lib?.version === CACHE_VERSION && Array.isArray(lib?.items) && lib?.steamId === restoredId;
       if (libCacheValid) {
         setLibItems(lib.items);
         setLibProgress({ done: lib.items.length, total: lib.items.length });
@@ -608,7 +637,6 @@ export default function Wishlist() {
       // Item/game caches are already restored above; only the profile still needs a fresh fetch to
       // show the profile card again. Falls back to the server's own STEAM_API_KEY env var, no
       // client key involved.
-      const restoredId = linkReturn?.steamId || savedId || wl?.steamId || lib?.steamId;
       if (linkReturn?.steamId) setSteamId(linkReturn.steamId);
       // Has a remembered account, but the item cache for whichever view is currently showing
       // ("wishlist" at a first mount, unless returning from a Steam sign-in started on the library tab) wasn't restored above - without an explicit
@@ -637,9 +665,8 @@ export default function Wishlist() {
   /* eslint-enable react-hooks/set-state-in-effect */
   // Back from a sign-in that named no account, and the server confirmed it: open that account the
   // way typing its id and pressing 가져오기 would (the per-account reset, the profile, the list and,
-  // on the library tab, the synced data). Another account's lists are cleared first rather than
-  // left behind on the other tab. Signing in as the account already open only refreshes its sync
-  // state, unless its list still has to be loaded.
+  // on the library tab, the synced data), with the same reset as typing another id. Signing in as
+  // the account already open only refreshes its sync state, unless its list still has to be loaded.
   useEffect(() => {
     if (!signedInId) return;
     const id = signedInId;
@@ -647,21 +674,7 @@ export default function Wishlist() {
     /* eslint-disable react-hooks/set-state-in-effect */
     setSignedInId(null);
     setSigningIn(false);
-    if (prev !== id) {
-      setWlItems([]);
-      setWlGames({});
-      setWlProgress({ done: 0, total: 0 });
-      setWlFetchedOnce(false);
-      setLibItems([]);
-      setLibGames({});
-      setLibProgress({ done: 0, total: 0 });
-      setLibFetchedOnce(false);
-      for (const key of [WISHLIST_CACHE_KEY, LIBRARY_CACHE_KEY])
-        try {
-          if (JSON.parse(localStorage.getItem(key) ?? "null")?.steamId !== id)
-            localStorage.removeItem(key);
-        } catch {}
-    }
+    resetForAccount(id);
     setSteamId(id);
     setEditingCreds(false);
     if (prev === id && dataLoadedForView) syncFromServer(id);
@@ -783,7 +796,7 @@ export default function Wishlist() {
       setWlError("17자리 Steam ID64를 입력하세요.");
       return;
     }
-    resetPerAccountStateIfIdChanged(id, clearProfileForAccountChange);
+    resetForAccount(id);
     try {
       if (rememberMe) localStorage.setItem(STEAM_ID_STORAGE_KEY, id);
       else {
@@ -861,7 +874,7 @@ export default function Wishlist() {
       setLibError("17자리 Steam ID64를 입력하세요.");
       return;
     }
-    resetPerAccountStateIfIdChanged(id, clearProfileForAccountChange);
+    resetForAccount(id);
     try {
       if (rememberMe) {
         localStorage.setItem(STEAM_ID_STORAGE_KEY, id);
