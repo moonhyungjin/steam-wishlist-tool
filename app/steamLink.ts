@@ -1,6 +1,13 @@
 "use client";
 import type { View } from "./types";
 import { isSteamId64 } from "./constants";
+import {
+  isValidSyncToken,
+  listSyncTokens,
+  newSyncToken,
+  peekSyncToken,
+  setSyncToken,
+} from "./syncToken";
 
 // The page side of "Steam으로 로그인" (server side: app/api/auth/steam). Signing in is a full-page
 // trip to steamcommunity.com and back, and the server always sends the browser back to "/" - the
@@ -21,29 +28,139 @@ export const STEAM_LINK_MESSAGES: Record<SteamLinkResult, string> = {
 export function rememberSteamLinkReturn(steamId: string, view: View) {
   try {
     sessionStorage.setItem(RETURN_KEY, JSON.stringify({ steamId, view }));
+    localStorage.removeItem(SIGN_IN_KEY);
   } catch {}
+}
+
+// The other way in: "Steam으로 로그인" next to the ID field, for someone who doesn't know (or
+// hasn't typed) their Steam ID. No account is named before the trip - Steam says which one it was.
+// The browser offers the server the token it already holds for each account it has used (only
+// their hashes), so whichever account comes back keeps its own token and never gets another
+// account's; for an account it has no token for, a fresh one is minted here and kept until the
+// return. Kept in localStorage rather than sessionStorage: on a phone the return can land in
+// another tab. Also kept: the tab and the "이 정보 저장" choice, which a page reload would reset.
+const SIGN_IN_KEY = "steamSignIn";
+const SIGN_IN_MAX_AGE_MS = 30 * 60 * 1000;
+// The server takes at most this many (MAX_CANDIDATES in app/api/auth/steam/shared.ts).
+const MAX_CANDIDATES = 20;
+type PendingSignIn = { token: string; view: View; remember: boolean };
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Sends the browser to Steam's sign-in page. Returns an error message, or null once navigation
+// starts.
+export async function startSteamSignIn(view: View, remember: boolean): Promise<string | null> {
+  const token = newSyncToken();
+  let candidates: { steamId: string; tokenHash: string }[] = [];
+  try {
+    candidates = await Promise.all(
+      listSyncTokens()
+        .slice(0, MAX_CANDIDATES)
+        .map(async (t) => ({ steamId: t.steamId, tokenHash: await sha256Hex(t.token) })),
+    );
+  } catch {
+    // No hashing here (not a secure context): the account signed in to gets the fresh token, and
+    // the return still picks whichever of the two the server says is verified.
+  }
+  try {
+    const pending: PendingSignIn & { at: number } = { token, view, remember, at: Date.now() };
+    localStorage.setItem(SIGN_IN_KEY, JSON.stringify(pending));
+    sessionStorage.removeItem(RETURN_KEY);
+  } catch {
+    return "이 브라우저에서는 Steam 로그인을 쓸 수 없어요. 저장소 사용이 막혀 있는지 확인해 주세요.";
+  }
+  try {
+    const r = await fetch("/api/auth/steam/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-sync-token": token },
+      body: JSON.stringify({ signIn: true, candidates }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || typeof d.url !== "string") return d.error ?? "Steam 로그인을 시작하지 못했어요.";
+    window.location.href = d.url;
+    return null;
+  } catch {
+    return "Steam 로그인을 시작하지 못했어요. 네트워크 상태를 확인해 주세요.";
+  }
+}
+
+function takePendingSignIn(): PendingSignIn | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SIGN_IN_KEY) ?? "null");
+    localStorage.removeItem(SIGN_IN_KEY);
+    if (!raw || !isValidSyncToken(raw.token)) return null;
+    if (!(Date.now() - Number(raw.at) < SIGN_IN_MAX_AGE_MS)) return null;
+    return {
+      token: raw.token,
+      view: raw.view === "library" ? "library" : "wishlist",
+      remember: raw.remember !== false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// After a sign-in that named no account: the URL's sid says which account Steam confirmed, but a
+// URL is easy to make up - so it only counts once /api/sync confirms that a token this browser
+// holds is now verified for it: the one it already had for that account, else the fresh one, which
+// then becomes this account's token. true = this browser is now Steam-verified for sid.
+export async function confirmSteamSignIn(sid: string, fresh: string): Promise<boolean> {
+  const own = peekSyncToken(sid);
+  for (const token of own && own !== fresh ? [own, fresh] : [fresh]) {
+    try {
+      const r = await fetch(`/api/sync?steamid=${encodeURIComponent(sid)}`, {
+        headers: { "x-sync-token": token },
+      });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || d?.linked !== true || d?.verified !== true) continue;
+      return token === own || setSyncToken(sid, token);
+    } catch {}
+  }
+  return false;
 }
 
 // Reads the result the server put in the URL (once: the param is removed right away, so a reload
 // doesn't show it again) together with where the user was. null when this load isn't a return
 // from Steam.
+// A return from a sign-in that named no account comes with signIn: the fresh token, the tab and
+// "이 정보 저장" from before the trip, and sid if Steam confirmed an account (still to be checked
+// with confirmSteamSignIn). An sid without such a sign-in pending here is ignored.
 export function takeSteamLinkReturn(): {
   result: SteamLinkResult;
   steamId?: string;
   view?: View;
+  signIn?: PendingSignIn & { sid?: string };
 } | null {
   const url = new URL(window.location.href);
   const raw = url.searchParams.get("steamLink");
   if (raw === null) return null;
+  const sid = url.searchParams.get("sid");
   url.searchParams.delete("steamLink");
+  url.searchParams.delete("sid");
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  const result = RESULTS.has(raw as SteamLinkResult) ? (raw as SteamLinkResult) : "fail";
+  const signIn = takePendingSignIn();
+  if (signIn) {
+    try {
+      sessionStorage.removeItem(RETURN_KEY);
+    } catch {}
+    const confirmed = result === "ok" && isSteamId64(sid) ? sid : undefined;
+    return {
+      result: confirmed ? "ok" : result === "ok" ? "fail" : result,
+      signIn: { ...signIn, sid: confirmed },
+    };
+  }
+  if (sid !== null) return null;
   let saved: { steamId?: unknown; view?: unknown } = {};
   try {
     saved = JSON.parse(sessionStorage.getItem(RETURN_KEY) ?? "{}") ?? {};
     sessionStorage.removeItem(RETURN_KEY);
   } catch {}
   return {
-    result: RESULTS.has(raw as SteamLinkResult) ? (raw as SteamLinkResult) : "fail",
+    result,
     steamId: isSteamId64(saved.steamId) ? saved.steamId : undefined,
     view: saved.view === "library" || saved.view === "wishlist" ? saved.view : undefined,
   };

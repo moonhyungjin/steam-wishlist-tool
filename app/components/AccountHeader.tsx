@@ -4,6 +4,7 @@ import { useState, type CSSProperties } from "react";
 import { type View, type Profile } from "../types";
 import { TASTE_PCT_DOMAIN } from "../genres";
 import { GenreGlyph, GENRE_ICON_PARENT, GenreRadar } from "./GenreGlyph";
+import { CloseButton } from "./CloseButton";
 export function AccountHeader({
   formVisible,
   genreLevels,
@@ -16,6 +17,10 @@ export function AccountHeader({
   profile,
   profileLoading,
   rememberMe,
+  onSteamSignIn,
+  signingIn,
+  signInNotice,
+  onDismissSignInNotice,
   setGenreTab,
   setRememberMe,
   setSteamId,
@@ -34,6 +39,10 @@ export function AccountHeader({
   profile: Profile | null;
   profileLoading: boolean;
   rememberMe: boolean;
+  onSteamSignIn: () => void;
+  signingIn: boolean;
+  signInNotice: { tone: "ok" | "warn"; text: string } | null;
+  onDismissSignInNotice: () => void;
   setGenreTab: React.Dispatch<React.SetStateAction<"level" | "taste">>;
   setRememberMe: React.Dispatch<React.SetStateAction<boolean>>;
   setSteamId: React.Dispatch<React.SetStateAction<string>>;
@@ -169,8 +178,28 @@ export function AccountHeader({
                   ? "찜목록 가져오기"
                   : "라이브러리 가져오기"}
             </button>
+            <div className="signInDivider" aria-hidden="true">
+              <span>또는</span>
+            </div>
+            <button
+              type="button"
+              className="steamSignInBtn"
+              onClick={onSteamSignIn}
+              disabled={signingIn || loading}
+            >
+              {signingIn ? "Steam으로 이동 중…" : "Steam으로 로그인해서 불러오기"}
+            </button>
+            <p className="signInHint">
+              ID를 몰라도 돼요. 비밀번호는 Steam 사이트에만 입력하고, 여기엔 Steam ID만 전달돼요.
+            </p>
           </div>
         </section>
+      )}
+      {signInNotice && (
+        <div className={"syncBanner signInNotice " + signInNotice.tone} role="status">
+          <span className="syncBannerText">{signInNotice.text}</span>
+          <CloseButton onClick={onDismissSignInNotice} />
+        </div>
       )}
       {showGenreLevels && (
         <div popover="auto" id="genre-level-popover" className="genreLevelPopover">
