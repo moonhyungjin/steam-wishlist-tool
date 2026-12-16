@@ -59,13 +59,16 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
     });
   }
   async function createPoll() {
+    // A "play" poll is about games already owned, so it carries no price: what the library holds
+    // isn't a current price anyway (a manually added game keeps whatever it was entered with,
+    // possibly in another region's currency). The poll page shows nothing for an empty price.
     const candidates = [...pollSelected].map((appid) => {
       const g = games[appid];
       return {
         appid,
         name: g?.name ?? String(appid),
         headerImage: g?.headerImage ?? null,
-        price: g?.price || "정보 없음",
+        price: pollKind === "play" ? "" : g?.price || "정보 없음",
       };
     });
     const question = pollKind === "play" ? "어떤 게임을 먼저 할까요?" : "어떤 게임을 살까요?";

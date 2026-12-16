@@ -128,7 +128,7 @@ test("sorting by discount puts the deepest sale first and full price last", asyn
 
 test("creating a purchase poll: pick two games, get a share link", async ({ page }) => {
   await mockApis(page, FILTER_GAMES, FILTER_LOWS);
-  let posted: { candidates: { appid: number }[]; question: string } | null = null;
+  let posted: { candidates: { appid: number; price: string }[]; question: string } | null = null;
   await page.route("**/api/poll", async (r) => {
     posted = r.request().postDataJSON();
     await r.fulfill({ json: { pollId: "abc123" } });
@@ -150,6 +150,7 @@ test("creating a purchase poll: pick two games, get a share link", async ({ page
   await expect(page.getByText("투표 링크가 만들어졌어요!")).toBeVisible();
   await expect(page.locator(".pollLinkInput")).toHaveValue(/\/poll\/abc123$/);
   expect(posted!.candidates.map((c) => c.appid).sort()).toEqual([1, 2]);
+  expect(posted!.candidates.every((c) => c.price !== "")).toBe(true); // a purchase poll shows prices
   expect(posted!.question).toBe("어떤 게임을 살까요?");
 });
 
@@ -310,7 +311,8 @@ test("a library load still running under the old region can't bring its prices b
   await page.getByText("Game 2").first().click();
   await page.getByRole("button", { name: "투표 링크 만들기" }).click();
   await expect(page.getByText("투표 링크가 만들어졌어요!")).toBeVisible();
-  expect(posted!.candidates.map((c) => c.price)).toEqual(["$9.99", "$9.99"]);
+  // a play poll carries no price at all, so no old-region price can reach it
+  expect(posted!.candidates.map((c) => c.price)).toEqual(["", ""]);
   const cached = await page.evaluate(() => {
     const c = JSON.parse(localStorage.getItem("library:cache") ?? "null");
     const games = c.games as Record<string, { price: string }>;
