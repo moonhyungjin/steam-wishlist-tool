@@ -31,7 +31,10 @@ export default function config(phase: string): NextConfig {
       throw new Error(
         `A production build of branch "${ref}" - production builds only come from ${PRODUCTION_BRANCH}.`,
       );
-  }
+    // Shows in Vercel's build log: proof the check ran, and for which environment.
+    console.log(`[env check] Vercel build for ${vercelEnv}${ref ? ` (branch ${ref})` : ""}`);
+  } else if (phase === PHASE_PRODUCTION_BUILD)
+    console.log("[env check] not a Vercel build - no environment inlined");
   return {
     env: { SWT_BUILT_FOR: onVercel && ENVIRONMENTS.includes(vercelEnv) ? vercelEnv : "" },
   };
