@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fullGame, loadWishlist, mockApis } from "./helpers";
+import { fullGame, loadLibrary, loadWishlist, mockApis, mockLibrary } from "./helpers";
 
 test("lowest-price markers show only on discounted games", async ({ page }) => {
   await mockApis(
@@ -259,4 +259,62 @@ test("a failed price request after a region change doesn't keep the old currency
   await expect(page.locator(".chip", { hasText: "$9.99" })).toHaveCount(1);
   expect(usCalls).toBe(2);
   await expect.poll(() => cachedPrices(page)).toEqual({ country: "US", prices: ["$9.99", ""] });
+});
+
+test("a library load still running under the old region can't bring its prices back", async ({
+  page,
+}) => {
+  await mockApis(
+    page,
+    [1, 2].map((appid) => ({ appid, name: `Game ${appid}`, priceValue: 1000000 })),
+  );
+  await mockLibrary(page, [1, 2]);
+  let releaseKr!: () => void;
+  const krGate = new Promise<void>((r) => (releaseKr = r));
+  let krAsked!: () => void;
+  const krSeen = new Promise<void>((r) => (krAsked = r));
+  await page.route("**/api/games**", async (r) => {
+    const url = new URL(r.request().url());
+    const ids = (url.searchParams.get("appids") ?? "").split(",").map(Number);
+    const us = url.searchParams.get("cc") === "US";
+    if (!us) {
+      krAsked();
+      await krGate; // the old-region answer arrives late
+    }
+    const out: Record<number, unknown> = {};
+    for (const id of ids)
+      out[id] = fullGame({
+        appid: id,
+        name: `Game ${id}`,
+        priceValue: us ? 999 : 1000000,
+        price: us ? "$9.99" : "₩ 10,000",
+      });
+    return r.fulfill({ json: { games: out } }).catch(() => {});
+  });
+  let posted: { candidates: { price: string }[] } | null = null;
+  await page.route("**/api/poll", async (r) => {
+    posted = r.request().postDataJSON();
+    await r.fulfill({ json: { pollId: "abc123" } });
+  });
+
+  await loadLibrary(page);
+  await krSeen;
+  await pickCountry(page, "미국");
+  releaseKr();
+  await expect(page.getByText("Game 2").first()).toBeVisible();
+  await page.waitForTimeout(500); // let a late old-region answer land, if it's going to
+
+  await page.getByTitle("더보기").click();
+  await page.locator(".moreActionsMenu").getByText("플레이 투표 만들기").click();
+  await page.getByText("Game 1").first().click();
+  await page.getByText("Game 2").first().click();
+  await page.getByRole("button", { name: "투표 링크 만들기" }).click();
+  await expect(page.getByText("투표 링크가 만들어졌어요!")).toBeVisible();
+  expect(posted!.candidates.map((c) => c.price)).toEqual(["$9.99", "$9.99"]);
+  const cached = await page.evaluate(() => {
+    const c = JSON.parse(localStorage.getItem("library:cache") ?? "null");
+    const games = c.games as Record<string, { price: string }>;
+    return { country: c.country, prices: Object.values(games).map((g) => g.price) };
+  });
+  expect(cached).toEqual({ country: "US", prices: ["$9.99", "$9.99"] });
 });
