@@ -87,10 +87,15 @@ export async function POST(request: NextRequest) {
   const owner = typeof body?.ownerSteamId === "string" ? body.ownerSteamId : "";
   if (isSteamId64(owner)) {
     try {
+      // One transaction: an add that lands without its trim or expiry would leave the list over
+      // its cap or kept forever.
       const listKey = `mypolls:${owner}`;
-      await client.zadd(listKey, { score: data.createdAt, member: pollId });
-      await client.zremrangebyrank(listKey, 0, -(MAX_LISTED_POLLS + 1));
-      await client.expire(listKey, MY_POLLS_TTL_SECONDS);
+      await client
+        .multi()
+        .zadd(listKey, { score: data.createdAt, member: pollId })
+        .zremrangebyrank(listKey, 0, -(MAX_LISTED_POLLS + 1))
+        .expire(listKey, MY_POLLS_TTL_SECONDS)
+        .exec();
     } catch {}
   }
   return NextResponse.json({ pollId });
