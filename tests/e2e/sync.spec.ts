@@ -1,10 +1,18 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { STEAM_ID, fullGame, loadLibrary, mockApis, mockLibrary } from "./helpers";
-import { applyOps, emptyMaps, type SyncMaps, type SyncOp } from "../../app/syncOps";
+import {
+  applyOps,
+  applyOpsChecked,
+  emptyMaps,
+  parseOps,
+  type SyncMaps,
+  type SyncOp,
+} from "../../app/syncOps";
 
 // Two devices (separate browser contexts = separate localStorage) against one in-test stand-in
-// for /api/sync that applies ops the way the real route does. Before per-entry sync, the device
-// that loaded first wiped the other's change on its next edit.
+// for /api/sync that applies ops the way the real route does (parseOps + decideOps, through
+// applyOpsChecked). Before per-entry sync, the device that loaded first wiped the other's change on
+// its next edit.
 const games = [
   { appid: 1, name: "Alpha Game", priceValue: 1000000 },
   { appid: 2, name: "Bravo Game", priceValue: 1000000 },
@@ -18,9 +26,10 @@ async function device(context: BrowserContext, server: { maps: SyncMaps }) {
   await page.route("**/api/sync**", (r) => {
     if (r.request().method() === "GET")
       return r.fulfill({ json: { configured: true, linked: true, exists: true, ...server.maps } });
-    const ops = (r.request().postDataJSON() as { ops: SyncOp[] }).ops;
-    server.maps = applyOps(server.maps, ops);
-    return r.fulfill({ json: { ok: true, linked: true } });
+    const { ops, dropped } = parseOps(r.request().postDataJSON().ops)!;
+    const out = applyOpsChecked(server.maps, ops);
+    server.maps = out.maps;
+    return r.fulfill({ json: { ok: true, linked: true, dropped, conflicts: out.conflicts } });
   });
   return page;
 }

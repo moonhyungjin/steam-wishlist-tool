@@ -66,6 +66,9 @@ export default function Wishlist() {
     heldChanges,
     applyHeldChanges,
     discardHeldChanges,
+    conflictCount,
+    applyConflicts,
+    discardConflicts,
     startSteamLogin,
     manualPlatform,
     manualGames,
@@ -980,10 +983,14 @@ export default function Wishlist() {
             setPollShowSelectedOnly={setPollShowSelectedOnly}
           />
         )}
-        {view === "library" && (
+        {(view === "library" || conflictCount > 0) && (
           <SyncBanner
             link={syncLink}
             heldChanges={heldChanges}
+            conflicts={conflictCount}
+            conflictsOnly={view !== "library"}
+            onApplyConflicts={applyConflicts}
+            onDiscardConflicts={discardConflicts}
             result={steamLinkResult}
             onDismissResult={() => setSteamLinkResult(null)}
             onSteamLogin={steamLogin}

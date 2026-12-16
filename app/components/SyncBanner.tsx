@@ -6,11 +6,17 @@ import { CloseButton } from "./CloseButton";
 
 // The library tab's one line about sync, above the list - only when there's something to say:
 // - how the Steam sign-in that just finished went;
+// - changes the server refused because another device or tab changed the same game first,
+//   waiting for "다시 적용 / 버리기" (shown on the wishlist tab too, since they come from both);
 // - changes made before this browser was linked, waiting for "반영 / 버리기";
 // - this browser isn't linked, so what's changed here stays here (with the way to fix it).
 export function SyncBanner({
   link,
   heldChanges,
+  conflicts,
+  conflictsOnly = false,
+  onApplyConflicts,
+  onDiscardConflicts,
   result,
   onDismissResult,
   onSteamLogin,
@@ -19,6 +25,10 @@ export function SyncBanner({
 }: {
   link: SyncLinkState;
   heldChanges: number;
+  conflicts: number;
+  conflictsOnly?: boolean;
+  onApplyConflicts: () => void;
+  onDiscardConflicts: () => void;
   result: SteamLinkResult | null;
   onDismissResult: () => void;
   onSteamLogin: () => Promise<string | null>;
@@ -40,13 +50,33 @@ export function SyncBanner({
     }
   }
 
-  if (result)
+  if (result && !conflictsOnly)
     return (
       <div className={"syncBanner " + (result === "ok" ? "ok" : "warn")} role="status">
         <span className="syncBannerText">{STEAM_LINK_MESSAGES[result]}</span>
         <CloseButton onClick={onDismissResult} />
       </div>
     );
+
+  if (conflicts > 0)
+    return (
+      <div className="syncBanner warn" role="status">
+        <span className="syncBannerText">
+          다른 기기나 탭에서 먼저 바뀐 항목 {conflicts}개는 그쪽 값으로 두었어요. 이 브라우저에서
+          바꾼 값으로 다시 적용할까요?
+        </span>
+        <span className="syncBannerActions">
+          <button type="button" className="pollBarBtn" onClick={onApplyConflicts}>
+            다시 적용
+          </button>
+          <button type="button" className="pollBarBtnGhost" onClick={onDiscardConflicts}>
+            버리기
+          </button>
+        </span>
+      </div>
+    );
+
+  if (conflictsOnly) return null;
 
   if (heldChanges > 0)
     return (

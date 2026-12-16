@@ -426,3 +426,17 @@ describe("SyncQueue with conflicts", () => {
     expect(server.maps.statusMap).toEqual({ 1: "playing" }); // resurrected
   });
 });
+
+describe("SyncQueue retries", () => {
+  it("a flush asked for while a failing request is out tries once more after it", async () => {
+    const server = fakeServer();
+    const { q } = makeQueue(server);
+    q.enqueue([set(1, "playing")]);
+    void q.flush(); // "back online" arrives before the failure does
+    await server.land("retry");
+    expect(server.inFlight).toBe(1);
+    await server.land();
+    expect(server.maps.statusMap).toEqual({ 1: "playing" });
+    expect(server.inFlight).toBe(0); // and no more than once
+  });
+});
