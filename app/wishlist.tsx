@@ -560,7 +560,7 @@ export default function Wishlist() {
         const sid = signIn.sid;
         if (sid) {
           setSignInNotice({ tone: "ok", text: "Steam 로그인을 확인하고 있어요…" });
-          void confirmSteamSignIn(sid, signIn.token).then((ok) =>
+          void confirmSteamSignIn(sid, signIn.tokens).then((ok) =>
             ok
               ? setSignedInId(sid)
               : setSignInNotice({ tone: "warn", text: STEAM_LINK_MESSAGES.fail }),

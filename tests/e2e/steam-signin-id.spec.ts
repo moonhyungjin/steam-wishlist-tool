@@ -20,7 +20,8 @@ const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 type Fake = {
   signInAs: string | "cancel" | "unconfirmed"; // what Steam says
   returnUrl?: (sid: string) => string; // where /start sends the browser (default: back home)
-  fresh?: string; // the token /start was called with
+  fresh?: string; // the token /start was called with (the last time)
+  allFresh: string[];
   candidates?: Record<string, string>;
   verified: Record<string, string>; // account -> hash of its verified token
   postsDown: boolean;
@@ -29,6 +30,7 @@ type Fake = {
 const fake = (signInAs: Fake["signInAs"] = S): Fake => ({
   signInAs,
   verified: {},
+  allFresh: [],
   postsDown: false,
   posted: [],
 });
@@ -80,6 +82,7 @@ async function open(page: Page, f: Fake) {
     const body = req.postDataJSON();
     expect(body.signIn).toBe(true);
     f.fresh = req.headers()["x-sync-token"];
+    f.allFresh.push(f.fresh);
     f.candidates = Object.fromEntries(
       (body.candidates as { steamId: string; tokenHash: string }[]).map((c) => [
         c.steamId,
@@ -335,5 +338,45 @@ test("on a phone, a return that lands in another tab still finishes, on the tab 
   await expect(back.getByRole("heading", { name: "My Steam Library" })).toBeVisible();
   await expect(back.getByText("Sigma Only").first()).toBeVisible();
   expect(await stored(back, `syncToken:${S}`)).toBe(f.fresh);
+  await context.close();
+});
+
+test("two tabs signing in at once, and a sync-panel return meanwhile, don't take each other's attempt", async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  const f = fake(S);
+  f.returnUrl = () => "about:blank";
+  const one = await context.newPage();
+  await open(one, f);
+  await one.goto("/");
+  await signInButton(one).click();
+  await one.waitForURL("about:blank");
+  f.signInAs = A;
+  const two = await context.newPage();
+  await open(two, f);
+  await two.goto("/");
+  await signInButton(two).click();
+  await two.waitForURL("about:blank");
+  const [freshS, freshA] = f.allFresh;
+
+  // a third tab comes back from the sync panel's own sign-in: not theirs to take
+  const panel = await context.newPage();
+  await open(panel, f);
+  await panel.goto("/");
+  await panel.evaluate(() =>
+    sessionStorage.setItem("steamLinkReturn", JSON.stringify({ view: "wishlist" })),
+  );
+  await panel.goto("/?steamLink=ok");
+  await expect(notice(panel)).toHaveCount(0);
+  expect(JSON.parse((await stored(panel, "steamSignIn"))!)).toHaveLength(2);
+
+  await one.goto(`/?steamLink=ok&sid=${S}`);
+  await expect(one.getByText("Sigma Only").first()).toBeVisible();
+  expect(await stored(one, `syncToken:${S}`)).toBe(freshS);
+  await two.goto(`/?steamLink=ok&sid=${A}`);
+  await expect(two.getByText("Alpha Only").first()).toBeVisible();
+  expect(await stored(two, `syncToken:${A}`)).toBe(freshA);
+  expect(await stored(two, "steamSignIn")).toBeNull();
   await context.close();
 });
