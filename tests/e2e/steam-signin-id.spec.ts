@@ -186,6 +186,30 @@ test("signing in while another account is open switches to the signed-in one, le
   await expect(page.getByText("Alpha Only")).toHaveCount(0);
 });
 
+test("typing another account's id switches the same way: nothing of the other is left on either tab", async ({
+  page,
+}) => {
+  const f = fake();
+  await open(page, f);
+  await page.goto("/");
+  await loadAccount(page, A, "라이브러리");
+  await expect(page.getByText("Alpha Only").first()).toBeVisible();
+  await loadAccount(page, A, "찜목록");
+  await expect(page.locator(".profileName")).toHaveText("Alice");
+  await loadAccount(page, S, "찜목록");
+  await expect(page.getByText("Sigma Only").first()).toBeVisible();
+  await expect(page.getByText("Alpha Only")).toHaveCount(0);
+  await expect(page.locator(".profileName")).toHaveText("Sigma");
+  // the library tab doesn't show A's library under S, now or after a reload
+  await page.getByRole("button", { name: "라이브러리", exact: true }).click();
+  await expect(page.getByText("Alpha Only")).toHaveCount(0);
+  expect(JSON.parse((await stored(page, "library:cache")) ?? "null")?.steamId).not.toBe(A);
+  await page.reload();
+  await expect(page.getByText("Sigma Only").first()).toBeVisible();
+  await page.getByRole("button", { name: "라이브러리", exact: true }).click();
+  await expect(page.getByText("Alpha Only")).toHaveCount(0);
+});
+
 test("a browser with several accounts: each sign-in keeps that account's own token", async ({
   page,
   context,
