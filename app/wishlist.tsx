@@ -68,6 +68,7 @@ export default function Wishlist() {
     discardHeldChanges,
     conflictCount,
     syncUnavailable,
+    syncVerified,
     applyConflicts,
     discardConflicts,
     startSteamLogin,
@@ -962,6 +963,7 @@ export default function Wishlist() {
           <SyncPanel
             steamId={steamId.trim()}
             link={syncLink}
+            verified={syncVerified}
             onLink={linkSyncCode}
             onSteamLogin={steamLogin}
             heldChanges={heldChanges}

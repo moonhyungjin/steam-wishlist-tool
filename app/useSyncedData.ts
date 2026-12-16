@@ -87,6 +87,9 @@ export function useSyncedData(steamId: string) {
   // unavailable: true). Nothing is lost meanwhile: the pull is skipped and unsent changes stay
   // queued; the next answer from a healthy server clears it.
   const [syncUnavailable, setSyncUnavailable] = useState(false);
+  // The token this browser holds for the account was authorized by a Steam sign-in (only ever
+  // true while linked). As of the last pull; cleared whenever the link may have changed.
+  const [syncVerified, setSyncVerified] = useState(false);
   const [manualPlatform, setManualPlatform] = useState<Record<number, ManualPlatform>>({});
   const [manualGames, setManualGames] = useState<Record<number, Game>>({});
   const [manualPlaytime, setManualPlaytime] = useState<Record<number, number>>({});
@@ -200,7 +203,9 @@ export function useSyncedData(steamId: string) {
       (ops) => sendOps(id, ops),
       (state) => tabs.save(id, state),
       () => {
-        if (isActive(id)) setSyncLink("locked");
+        if (!isActive(id)) return;
+        setSyncLink("locked");
+        setSyncVerified(false);
       },
       tabs.load(id),
       (ops) => onConflict(id, ops),
@@ -336,6 +341,7 @@ export function useSyncedData(steamId: string) {
       // saved under that account and are replayed over its server copy when it's opened again.
       setHeldChanges(0);
       setSyncUnavailable(false);
+      setSyncVerified(false);
     }
     activeSyncIdRef.current = id;
     // This account's own conflicts - each account's are stored apart.
@@ -396,6 +402,7 @@ export function useSyncedData(steamId: string) {
         setSyncUnavailable(false);
         refreshConflicts(id);
         setSyncLink(d.linked === true ? "linked" : d.linked === false ? "locked" : "unclaimed");
+        setSyncVerified(d.linked === true && d.verified === true);
         const canWrite = d.linked !== false;
         if (!canWrite) queue.pause();
         let merged = false;
@@ -517,6 +524,7 @@ export function useSyncedData(steamId: string) {
       localStorage.setItem(mergedKey(id), "1");
     } catch {}
     setSyncLink("unknown");
+    setSyncVerified(false);
     syncFromServer(id);
     return true;
   }
@@ -584,6 +592,7 @@ export function useSyncedData(steamId: string) {
     discardHeldChanges,
     conflictCount: conflicts.length,
     syncUnavailable,
+    syncVerified,
     applyConflicts,
     discardConflicts,
     startSteamLogin,

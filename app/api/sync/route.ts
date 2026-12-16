@@ -14,7 +14,7 @@ import {
   type SyncMaps,
   type SyncOp,
 } from "../../syncOps";
-import { TOKEN_RE, authorizeWrite, hashToken, linkState } from "../../syncAuth";
+import { TOKEN_RE, authorizeWrite, hashToken, linkStatus } from "../../syncAuth";
 import { redisKeys } from "../../redisKeys";
 
 // Cross-device sync for the data that can't be re-fetched from Steam - play status, like/dislike,
@@ -172,9 +172,12 @@ export async function GET(request: NextRequest) {
   const exists = await ensureRecord(client, steamId, false);
   const maps = exists ? await readMaps(client, steamId) : emptyMaps();
   // linked: true = this caller's token owns the record, false = someone else's does, null = not
-  // claimed yet (the first write will claim it).
-  const linked = await linkState(client, steamId, request.headers.get("x-sync-token") ?? "");
-  return NextResponse.json({ configured: true, linked, exists, ...maps });
+  // claimed yet (the first write will claim it). verified, only for a caller whose token may write:
+  // that token was authorized by a Steam sign-in (see linkStatus).
+  const status = await linkStatus(client, steamId, request.headers.get("x-sync-token") ?? "");
+  const { linked } = status;
+  const verified = linked === true ? { verified: status.verified } : {};
+  return NextResponse.json({ configured: true, linked, ...verified, exists, ...maps });
 }
 
 export async function POST(request: NextRequest) {

@@ -130,6 +130,26 @@ describe("Steam-verified links", () => {
     expect((await post(A)).status).toBe(200);
   });
 
+  it("GET says verified only to a caller whose own token may write and came from a Steam sign-in", async () => {
+    const body = async (token?: string) => (await get(token)).json();
+    expect(await body()).not.toHaveProperty("verified"); // unclaimed, no token
+    await post(A);
+    expect((await body(A)).verified).toBe(false); // claimed by writing - not verified
+    await linkVerified(client(), ID, hashToken(B), Date.now());
+    expect((await body(B)).verified).toBe(true);
+    expect(await body()).not.toHaveProperty("verified"); // no token: nothing about anyone's link
+    expect(await body("short")).not.toHaveProperty("verified");
+    const dropped = await body(A); // the stray the sign-in dropped
+    expect(dropped.linked).toBe(false);
+    expect(dropped).not.toHaveProperty("verified");
+    // a verified token that fell off the 10-token limit is no longer shown as verified
+    for (let i = 0; i < 10; i++)
+      await linkVerified(client(), ID, hashToken(String(i).repeat(64)), Date.now() + 1 + i);
+    const trimmed = await body(B);
+    expect(trimmed.linked).toBe(false);
+    expect(trimmed).not.toHaveProperty("verified");
+  });
+
   it("concurrent links don't drop each other", async () => {
     await post(A);
     await Promise.all([B, C].map((t) => linkVerified(client(), ID, hashToken(t), Date.now())));
