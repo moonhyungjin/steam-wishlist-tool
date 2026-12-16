@@ -3,6 +3,13 @@ import { useEffect, useState } from "react";
 import { type MyPoll } from "../types";
 import { isSteamId64 } from "../constants";
 import { CloseButton } from "./CloseButton";
+import { getSyncToken } from "../syncToken";
+
+// The browser's token for this account, so the server can tell whether it may change the list.
+function tokenHeader(steamId: string): Record<string, string> {
+  const token = getSyncToken(steamId);
+  return token ? { "x-sync-token": token } : {};
+}
 // Lists the polls this Steam ID has created (server-side, see /api/my-polls) so a poll link that
 // was never copied can still be found - along with a quick results summary, which is usually what
 // the creator came back for. Its own component for the same reason as ManualAddPanel: it holds its
@@ -11,19 +18,25 @@ export function MyPollsPanel({ steamId, onClose }: { steamId: string; onClose: (
   const [polls, setPolls] = useState<MyPoll[] | null>(null);
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // Only a browser linked to the account may remove polls from its list (see /api/my-polls).
+  const [canEdit, setCanEdit] = useState(false);
   const validId = isSteamId64(steamId);
 
   useEffect(() => {
     if (!validId) return;
     let cancelled = false;
-    fetch(`/api/my-polls?steamid=${encodeURIComponent(steamId)}`)
+    fetch(`/api/my-polls?steamid=${encodeURIComponent(steamId)}`, {
+      headers: tokenHeader(steamId),
+    })
       .then(async (r) => {
         const body = await r.json();
         if (!r.ok) throw new Error(body?.error || "불러오지 못했어요.");
-        return body as { polls: MyPoll[] };
+        return body as { polls: MyPoll[]; canEdit?: boolean };
       })
       .then((d) => {
-        if (!cancelled) setPolls(d.polls);
+        if (cancelled) return;
+        setPolls(d.polls);
+        setCanEdit(d.canEdit === true);
       })
       .catch((e) => {
         if (!cancelled) setError(e instanceof Error ? e.message : "불러오지 못했어요.");
@@ -43,11 +56,20 @@ export function MyPollsPanel({ steamId, onClose }: { steamId: string; onClose: (
       .catch(() => {});
   }
   function removeFromList(pollId: string) {
+    const before = polls;
     setPolls((cur) => cur?.filter((p) => p.pollId !== pollId) ?? cur);
     fetch(
       `/api/my-polls?steamid=${encodeURIComponent(steamId)}&pollid=${encodeURIComponent(pollId)}`,
-      { method: "DELETE" },
-    ).catch(() => {});
+      { method: "DELETE", headers: tokenHeader(steamId) },
+    )
+      .then((r) => {
+        if (!r.ok) throw new Error();
+      })
+      .catch(() => {
+        // Not removed after all (refused, or never reached the server): show it again.
+        setPolls(before);
+        setCanEdit(false);
+      });
   }
 
   return (
@@ -95,14 +117,16 @@ export function MyPollsPanel({ steamId, onClose }: { steamId: string; onClose: (
                 >
                   {copiedId === p.pollId ? "복사됨" : "링크 복사"}
                 </button>
-                <button
-                  type="button"
-                  className="pollBarBtnGhost"
-                  title="이 목록에서만 지워요 (공유한 링크는 계속 열려요)"
-                  onClick={() => removeFromList(p.pollId)}
-                >
-                  제거
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="pollBarBtnGhost"
+                    title="이 목록에서만 지워요 (공유한 링크는 계속 열려요)"
+                    onClick={() => removeFromList(p.pollId)}
+                  >
+                    제거
+                  </button>
+                )}
               </div>
             </li>
           ))}

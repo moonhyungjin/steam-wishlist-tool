@@ -7,6 +7,7 @@ export function PollBar({
   pollCreating,
   pollError,
   pollLink,
+  pollListed,
   pollSelected,
   pollShowSelectedOnly,
   setPollShowSelectedOnly,
@@ -16,6 +17,7 @@ export function PollBar({
   pollCreating: boolean;
   pollError: string | null;
   pollLink: string | null;
+  pollListed: boolean;
   pollSelected: Set<number>;
   pollShowSelectedOnly: boolean;
   setPollShowSelectedOnly: React.Dispatch<React.SetStateAction<boolean>>;
@@ -41,6 +43,12 @@ export function PollBar({
             복사
           </button>
           <CloseButton className="pollBarClose" onClick={closePollMode} />
+          {!pollListed && (
+            <span className="pollBarNote">
+              이 기기는 계정에 연결되어 있지 않아 &apos;내가 만든 투표&apos;에 저장되지 않아요.
+              링크를 복사해 두세요.
+            </span>
+          )}
         </>
       ) : (
         <>

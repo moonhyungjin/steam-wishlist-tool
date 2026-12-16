@@ -318,3 +318,55 @@ test("a library load still running under the old region can't bring its prices b
   });
   expect(cached).toEqual({ country: "US", prices: ["$9.99", "$9.99"] });
 });
+
+// A browser not linked to the account still makes and shares polls; the poll just isn't put in
+// "내가 만든 투표", so the link bar says to copy it - one line, no dialog.
+for (const listed of [false, true])
+  test(`poll link bar ${listed ? "has no note when the poll was listed" : "tells an unlinked browser to copy the link"}`, async ({
+    page,
+  }) => {
+    await mockApis(page, FILTER_GAMES, FILTER_LOWS);
+    let token: string | undefined;
+    await page.route("**/api/poll", async (r) => {
+      token = r.request().headers()["x-sync-token"];
+      await r.fulfill({ json: { pollId: "abc123", listed } });
+    });
+    await loadWishlist(page);
+    await page.getByTitle("더보기").click();
+    await page.getByText("구매 투표 만들기").click();
+    await page.getByText("Alpha Sale").first().click();
+    await page.getByText("Bravo Low").first().click();
+    await page.getByRole("button", { name: "투표 링크 만들기" }).click();
+    await expect(page.getByText("투표 링크가 만들어졌어요!")).toBeVisible();
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    await expect(page.locator(".pollBarNote")).toHaveCount(listed ? 0 : 1);
+  });
+
+test("내가 만든 투표 shows 제거 only to a browser that may edit the list", async ({ page }) => {
+  await mockApis(page, FILTER_GAMES, FILTER_LOWS);
+  let canEdit = false;
+  const poll = {
+    pollId: "abc123",
+    question: "어떤 게임을 살까요?",
+    createdAt: Date.now(),
+    candidateCount: 2,
+    totalVotes: 0,
+    leader: null,
+  };
+  await page.route("**/api/my-polls**", (r) =>
+    r.fulfill({ json: { configured: true, canEdit, polls: [poll] } }),
+  );
+  await loadWishlist(page);
+  for (const editable of [false, true]) {
+    canEdit = editable;
+    await page.getByTitle("더보기").click();
+    await page.locator(".moreActionsMenu").getByText("내가 만든 투표").click();
+    await expect(page.locator(".myPollsItem")).toHaveCount(1);
+    await expect(page.locator(".myPollsItem").getByText("링크 복사")).toBeVisible();
+    await expect(page.locator(".myPollsItem").getByRole("button", { name: "제거" })).toHaveCount(
+      editable ? 1 : 0,
+    );
+    await page.getByTitle("더보기").click();
+    await page.locator(".moreActionsMenu").getByText("내가 만든 투표").click(); // close
+  }
+});
