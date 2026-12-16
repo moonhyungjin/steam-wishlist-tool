@@ -306,6 +306,9 @@ export class SyncQueue {
   private acked: { seq: number; op: SyncOp }[] = [];
   private seq = 0;
   private inFlight = false;
+  // A flush asked for while a request was out (say, "back online" arriving just before that
+  // request's failure): one more try once it's answered, instead of waiting for the next edit.
+  private again = false;
   private generation = 0;
   private isPaused: boolean;
   // How many of the first pending ops went out without an answer (see the class comment).
@@ -376,8 +379,13 @@ export class SyncQueue {
   }
 
   async flush() {
-    if (this.inFlight || this.isPaused) return;
+    if (this.isPaused) return;
+    if (this.inFlight) {
+      this.again = true;
+      return;
+    }
     this.inFlight = true;
+    this.again = false;
     try {
       while (this.pending.length && !this.isPaused) {
         const gen = this.generation;
@@ -387,7 +395,11 @@ export class SyncQueue {
         this.save();
         const result = await this.send(batch).catch((): SendResult => "retry");
         if (gen !== this.generation) continue; // cleared while in flight - nothing to remove
-        if (result === "retry") break;
+        if (result === "retry") {
+          if (!this.again) break;
+          this.again = false;
+          continue;
+        }
         this.sent = 0;
         if (result === "locked") {
           // Refused outright, so nothing was applied.
