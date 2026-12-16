@@ -161,7 +161,7 @@ export default function PollPage() {
               </div>
               <div className="pollCardInfo">
                 <div className="pollCardName">{c.name}</div>
-                <div className="pollCardPrice">{c.price}</div>
+                {c.price && <div className="pollCardPrice">{c.price}</div>}
               </div>
               {showResults && (
                 <div className="pollResultBar">
