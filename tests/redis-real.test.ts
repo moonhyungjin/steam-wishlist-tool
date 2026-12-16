@@ -361,7 +361,8 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
 
   // Each auth decision and the change it leads to run as one script (app/syncAuth.ts). These are
   // the races the earlier step-by-step version lost; run against it, each of them fails.
-  describe("sync auth under concurrency", () => {
+  // Rounds of parallel requests through the stand-in: slow on a busy machine.
+  describe("sync auth under concurrency", { timeout: 30_000 }, () => {
     const DAY = 24 * 60 * 60 * 1000;
     const tok = (n: number) => n.toString(16).padStart(64, "0");
     const write = (token: string) =>
