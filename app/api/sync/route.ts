@@ -90,19 +90,22 @@ function decode(v: unknown): unknown {
 }
 
 // The checked write: every touched field must still hold exactly the text this request read
-// (or still be absent), else nothing is written and the request reads and decides again. ARGV
-// comes in sixes: hash key, field, "1"/"0" (was present), the text read, then "set"/"del"/"keep"
-// and the new text. Values arrive JSON-encoded from JS and are written as-is (see SEED_SCRIPT).
+// (or still be absent), else nothing is written and the request reads and decides again. The
+// hashes it touches (one per map, at most seven) are declared in KEYS, as Redis and Upstash expect
+// of a script's keys. ARGV comes in sixes: the hash's index in KEYS, field, "1"/"0" (was present),
+// the text read, then "set"/"del"/"keep" and the new text. Values arrive JSON-encoded from JS and
+// are written as-is (see SEED_SCRIPT).
 const CAS_SCRIPT = `
 for i = 1, #ARGV, 6 do
-  local cur = redis.call('HGET', ARGV[i], ARGV[i + 1])
+  local cur = redis.call('HGET', KEYS[tonumber(ARGV[i])], ARGV[i + 1])
   if ARGV[i + 2] == '1' then
     if cur ~= ARGV[i + 3] then return 0 end
   elseif cur then return 0 end
 end
 for i = 1, #ARGV, 6 do
-  if ARGV[i + 4] == 'set' then redis.call('HSET', ARGV[i], ARGV[i + 1], ARGV[i + 5])
-  elseif ARGV[i + 4] == 'del' then redis.call('HDEL', ARGV[i], ARGV[i + 1]) end
+  local key = KEYS[tonumber(ARGV[i])]
+  if ARGV[i + 4] == 'set' then redis.call('HSET', key, ARGV[i + 1], ARGV[i + 5])
+  elseif ARGV[i + 4] == 'del' then redis.call('HDEL', key, ARGV[i + 1]) end
 end
 return 1
 `;
@@ -124,11 +127,12 @@ async function applyChecked(raw: Redis, steamId: string, ops: SyncOp[]): Promise
     }, ops);
     const conflicts = ops.filter((_, i) => outcomes[i] === "conflict").map(entryKey);
     if (!writes.size) return conflicts;
+    const keys = [...new Set(touched.map((o) => mapKey(steamId, o.map)))];
     const args = touched.flatMap((o) => {
       const t = read.get(entryKey(o));
       const w = writes.get(entryKey(o));
       return [
-        mapKey(steamId, o.map),
+        String(keys.indexOf(mapKey(steamId, o.map)) + 1),
         String(o.appid),
         t == null ? "0" : "1",
         t ?? "",
@@ -136,7 +140,7 @@ async function applyChecked(raw: Redis, steamId: string, ops: SyncOp[]): Promise
         w?.state.has ? JSON.stringify(w.state.value) : "",
       ];
     });
-    if (Number(await raw.eval(CAS_SCRIPT, [], args)) === 1) return conflicts;
+    if (Number(await raw.eval(CAS_SCRIPT, keys, args)) === 1) return conflicts;
   }
   return null;
 }

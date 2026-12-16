@@ -241,7 +241,7 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
 
     it("re-reads and decides again when the value changes between the read and the script", async () => {
       adapter.before.push({
-        match: "HGET', ARGV",
+        match: "HGET', KEYS[tonumber",
         run: async () =>
           void (await redis("HSET", r.keys.syncMap(ID, "statusMap"), "1", '"dropped"')),
       });
@@ -265,7 +265,7 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
       const texts = ['{"name":"N","appid":-8}', '{"appid":-8,"name":"N"}'];
       for (let i = 0; i < 5; i++)
         adapter.before.push({
-          match: "HGET', ARGV",
+          match: "HGET', KEYS[tonumber",
           run: async () => void (await redis("HSET", key, "-8", texts[i % 2])),
         });
       const from = adapter.log.length;
@@ -342,7 +342,7 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
           JSON.stringify(game(`v${round}`)),
         );
       }
-    });
+    }, 30_000); // many parallel requests, each a new connection through the stand-in
 
     it("concurrent edits of different entries all land", async () => {
       await send(st({ appid: 999, op: "set", value: "playing", had: false })); // claim the record
@@ -354,7 +354,7 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
       const busy = results.filter((x) => x.status === 503).length;
       expect(results.every((x) => x.status === 200 || x.status === 503)).toBe(true);
       expect(Object.keys((await get()).starMap)).toHaveLength(40 - busy);
-    });
+    }, 30_000); // many parallel requests, each a new connection through the stand-in
   });
 
   describe("other scripts", () => {
