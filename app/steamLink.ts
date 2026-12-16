@@ -176,7 +176,19 @@ export function takeSteamLinkReturn(): {
   url.searchParams.delete("a");
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   const result = RESULTS.has(raw as SteamLinkResult) ? (raw as SteamLinkResult) : "fail";
-  const entry = attempt ? pendingSignIns().find((p) => p.attempt === attempt) : undefined;
+  const pending = pendingSignIns();
+  let entry = attempt ? pending.find((p) => p.attempt === attempt) : undefined;
+  // An attempt started by the page code before attempt ids (a tab open across an update) has no
+  // id: its return is told apart the way it was then - by sid, or by this tab not having started
+  // a sync-panel sign-in.
+  if (!entry) {
+    const legacy = pending.filter((p) => !p.attempt).pop();
+    let panelReturn: string | null = null;
+    try {
+      panelReturn = sessionStorage.getItem(RETURN_KEY);
+    } catch {}
+    if (legacy && (sid !== null || !panelReturn)) entry = legacy;
+  }
   if (entry) {
     const { token, view, remember } = entry;
     if (sid !== null && result === "ok" && isSteamId64(sid))

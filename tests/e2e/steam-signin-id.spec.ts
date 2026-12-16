@@ -210,6 +210,25 @@ test("typing another account's id switches the same way: nothing of the other is
   await expect(page.getByText("Alpha Only")).toHaveCount(0);
 });
 
+test("a sign-in started by the page code before attempt ids still finishes after the update", async ({
+  page,
+  context,
+}) => {
+  const X = "7".repeat(64);
+  await seed(context, {
+    steamSignIn: JSON.stringify([{ token: X, view: "library", remember: true, at: Date.now() }]),
+  });
+  const f = fake();
+  f.verified[S] = sha(X); // the callback linked the old page's fresh token
+  await open(page, f);
+  await page.goto(`/?steamLink=ok&sid=${S}&a=${"0".repeat(16)}`);
+  await expect(notice(page)).toContainText("Steam 로그인을 확인했어요");
+  await expect(page.getByRole("heading", { name: "My Steam Library" })).toBeVisible();
+  await expect(page.getByText("Sigma Only").first()).toBeVisible();
+  expect(await stored(page, `syncToken:${S}`)).toBe(X);
+  expect(await stored(page, "steamSignIn")).toBeNull();
+});
+
 test("a browser with several accounts: each sign-in keeps that account's own token", async ({
   page,
   context,
