@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { Redis } from "@upstash/redis";
+import { redisEnvProblem } from "./redisKeys";
 
 // Shared by the API routes (server-only: imports the Upstash client and reads env).
 
@@ -71,3 +72,15 @@ export const STEAM_ID_ERROR = "Steam ID64는 17자리 숫자여야 합니다.";
 // missing key is a deployment problem, not a bad request.
 export const NO_KEY_ERROR = "서버에 Steam API 키가 설정되어 있지 않습니다.";
 export const NO_DB_ERROR = "서버 DB가 설정되어 있지 않습니다.";
+export const ENV_ERROR =
+  "서버 설정 문제로 지금은 기록을 불러오거나 저장할 수 없어요. 잠시 후 다시 시도해 주세요.";
+
+// Every route that reads or writes user data calls this before touching Redis: a 503 when this
+// deployment runs in the wrong environment (see redisEnvProblem), so it neither shows another
+// environment's (or an empty) record nor writes into one. Clients keep what they have and retry.
+export function envBlocked(request: NextRequest): NextResponse | null {
+  const problem = redisEnvProblem(request.nextUrl.hostname);
+  if (!problem) return null;
+  console.error(`[redis env] refusing user data: ${problem}`);
+  return NextResponse.json({ error: ENV_ERROR, unavailable: true }, { status: 503 });
+}

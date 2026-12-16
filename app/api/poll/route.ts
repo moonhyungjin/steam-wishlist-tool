@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { NO_DB_ERROR, getRedis } from "../../serverUtil";
+import { NO_DB_ERROR, envBlocked, getRedis } from "../../serverUtil";
 import { isSteamId64 } from "../../constants";
 import { redisKeys } from "../../redisKeys";
 import { TOKEN_RE, linkState } from "../../syncAuth";
@@ -72,6 +72,8 @@ export async function POST(request: NextRequest) {
   const rawQuestion = typeof body?.question === "string" ? body.question.trim() : "";
   const question = (rawQuestion || DEFAULT_QUESTION).slice(0, MAX_QUESTION_LENGTH);
 
+  const blocked = envBlocked(request);
+  if (blocked) return blocked;
   const client = getRedis();
   if (!client) return NextResponse.json({ error: NO_DB_ERROR }, { status: 503 });
 

@@ -1,7 +1,7 @@
 import { TOKEN_RE } from "../../../syncAuth";
 import { redisKeys } from "../../../redisKeys";
 
-export { getRedis, incrInWindow } from "../../../serverUtil";
+export { envBlocked, getRedis, incrInWindow } from "../../../serverUtil";
 
 // One sign-in attempt, between /start and /callback: which account it is for and which browser
 // token gets authorized if Steam confirms it. Single use, gone after 10 minutes.

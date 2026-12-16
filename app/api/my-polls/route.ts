@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Redis } from "@upstash/redis";
-import { getRedis } from "../../serverUtil";
+import { envBlocked, getRedis } from "../../serverUtil";
 import { TOKEN_RE, linkState } from "../../syncAuth";
 import { redisKeys } from "../../redisKeys";
 import { isSteamId64 } from "../../constants";
@@ -25,6 +25,8 @@ export async function GET(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid") ?? "";
   if (!isSteamId64(steamId))
     return NextResponse.json({ error: "steamid가 필요합니다." }, { status: 400 });
+  const blocked = envBlocked(request);
+  if (blocked) return blocked;
   const client = getRedis();
   if (!client) return NextResponse.json({ polls: [] satisfies MyPollSummary[], configured: false });
 
@@ -69,6 +71,8 @@ export async function DELETE(request: NextRequest) {
   const pollId = request.nextUrl.searchParams.get("pollid") ?? "";
   if (!isSteamId64(steamId) || !pollId)
     return NextResponse.json({ error: "steamid와 pollid가 필요합니다." }, { status: 400 });
+  const blocked = envBlocked(request);
+  if (blocked) return blocked;
   const client = getRedis();
   if (!client) return NextResponse.json({ ok: false, configured: false });
   if (!(await linked(client, steamId, request)))

@@ -6,6 +6,7 @@ import {
   COOKIE_PATH,
   NONCE_COOKIE,
   NONCE_RE,
+  envBlocked,
   getRedis,
   pendingKey,
   type PendingLink,
@@ -30,6 +31,8 @@ export async function GET(request: NextRequest) {
   const cookieNonce = request.cookies.get(NONCE_COOKIE)?.value ?? "";
   if (!NONCE_RE.test(nonce) || nonce !== cookieNonce) return finish("expired");
 
+  // Wrong environment: back home as a failed sign-in, before any Redis access.
+  if (envBlocked(request)) return finish("fail");
   const client = getRedis();
   if (!client) return finish("fail");
   // A Redis error must still end on the home page (with the cookie cleared), not a raw 500.

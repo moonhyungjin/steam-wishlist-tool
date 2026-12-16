@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { getRedis } from "../../serverUtil";
-import { redisKeys } from "../../redisKeys";
+import { redisEnvProblem, redisKeys } from "../../redisKeys";
 import type { PollData } from "../../api/poll/route";
 import { OG_IMAGE } from "../../siteMeta";
 
@@ -18,9 +19,11 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { pollId } = await params;
   let data: PollData | null = null;
-  try {
-    data = (await getRedis()?.get<PollData>(redisKeys.poll(pollId))) ?? null;
-  } catch {}
+  // Wrong environment (see redisEnvProblem): no Redis read, the generic title below.
+  if (!redisEnvProblem((await headers()).get("host")))
+    try {
+      data = (await getRedis()?.get<PollData>(redisKeys.poll(pollId))) ?? null;
+    } catch {}
 
   if (!data) {
     return { title: `투표를 찾을 수 없어요 · ${SITE}` };
