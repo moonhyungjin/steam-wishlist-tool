@@ -209,3 +209,37 @@ test("a re-apply whose queue can't be stored keeps the conflict for another try"
   expect(await keptConflicts(a.page)).toEqual([]);
   await context.close();
 });
+
+test("a conflict that can't be stored stays in the tab's queue, and is kept after a reload", async ({
+  browser,
+}) => {
+  const { server, context } = await setup(browser, { 1: "incomplete" });
+  const a = await tab(context, server);
+  await openAll(a);
+  server.maps.statusMap[1] = "completed"; // another device, unseen here
+  await a.page.evaluate(() => {
+    const real = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (k.startsWith("syncConflict")) throw new DOMException("full", "QuotaExceededError");
+      return real.call(this, k, v);
+    };
+  });
+  await pickStatus(a.page, 1, "플레이중");
+  await a.page.waitForTimeout(500);
+  expect(await keptConflicts(a.page)).toEqual([]);
+  // still in this tab's saved queue
+  const queued = await a.page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith("syncQueue:"))
+      .flatMap((k) => JSON.parse(localStorage.getItem(k)!).ops ?? [])
+      .map((o: { map: string; appid: number }) => `${o.map}:${o.appid}`),
+  );
+  expect(queued).toContain("statusMap:1");
+  // a reload (storage works again) picks the queue up, gets the conflict again and keeps it
+  await a.page.reload();
+  await a.page.getByRole("button", { name: "라이브러리", exact: true }).click();
+  await expect(banner(a.page)).toContainText("1개");
+  expect(await keptConflicts(a.page)).toEqual(["statusMap:1"]);
+  expect(server.maps.statusMap[1]).toBe("completed");
+  await context.close();
+});
