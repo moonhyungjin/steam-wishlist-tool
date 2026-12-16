@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Redis } from "@upstash/redis";
+import { redisKeys } from "./redisKeys";
 
 // Server-only: who may write an account's synced record (see app/api/sync/route.ts).
 //
@@ -14,15 +15,6 @@ import type { Redis } from "@upstash/redis";
 // read (once, while the new set is still empty) but never written, so an instance still running
 // the old code keeps working against it.
 
-// Previews and local dev share production's Upstash database, so their sync data lives under its
-// own prefix: testing a sign-in on a preview must not touch the real records.
-export function syncKeyPrefix(): string {
-  if (process.env.VERCEL_ENV === "production") return "";
-  if (process.env.VERCEL_ENV === "preview") return "preview:";
-  if (process.env.NODE_ENV === "development") return "dev:";
-  return "";
-}
-
 export const TOKEN_RE = /^[0-9a-f]{64}$/;
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -33,9 +25,9 @@ export const STALE_TAKEOVER_MS = 90 * 24 * 60 * 60 * 1000;
 // Oldest tokens fall off past this many, so the set can't grow without bound.
 const MAX_TOKENS = 10;
 
-const legacyAuthKey = (id: string) => `${syncKeyPrefix()}syncauth:${id}`;
-const tokensKey = (id: string) => `${syncKeyPrefix()}syncauth2:${id}`;
-const verifiedKey = (id: string) => `${syncKeyPrefix()}syncauth2v:${id}`;
+const legacyAuthKey = redisKeys.authLegacy;
+const tokensKey = redisKeys.authTokens;
+const verifiedKey = redisKeys.authVerified;
 // Members carry a prefix so Upstash's automatic JSON parsing can never turn an all-digit hash into
 // a number on the way back.
 const member = (hash: string) => `h:${hash}`;

@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { store, ttls } from "./redisMock";
+import { redisKeys } from "../app/redisKeys";
 
 vi.mock("@upstash/redis", () => import("./redisMock"));
 process.env.UPSTASH_REDIS_REST_URL = "https://example.test";
@@ -27,13 +28,15 @@ beforeEach(() => {
 describe("/api/poll POST", () => {
   it("lists the poll under its creator, with the list's expiry, in the same step", async () => {
     const { pollId } = await (await create({ ownerSteamId: OWNER })).json();
-    const list = store.get(`mypolls:${OWNER}`) as Map<string, number>;
+    const list = store.get(redisKeys.myPolls(OWNER)) as Map<string, number>;
     expect([...list.keys()]).toEqual([pollId]);
-    expect(ttls.get(`mypolls:${OWNER}`)).toBe(MY_POLLS_TTL_SECONDS);
+    expect(ttls.get(redisKeys.myPolls(OWNER))).toBe(MY_POLLS_TTL_SECONDS);
   });
 
   it("keeps only the most recent polls in the list", async () => {
     for (let i = 0; i < MAX_LISTED_POLLS + 2; i++) await create({ ownerSteamId: OWNER });
-    expect((store.get(`mypolls:${OWNER}`) as Map<string, number>).size).toBe(MAX_LISTED_POLLS);
+    expect((store.get(redisKeys.myPolls(OWNER)) as Map<string, number>).size).toBe(
+      MAX_LISTED_POLLS,
+    );
   });
 });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { NO_DB_ERROR, getRedis } from "../../serverUtil";
 import { isSteamId64 } from "../../constants";
+import { redisKeys } from "../../redisKeys";
 
 // Shareable "which game should I buy?" polls - a public, login-free page separate from the rest
 // of this app (which always requires a SteamID64). Candidates are a snapshot taken at creation
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
   for (const c of candidates) votes[c.appid] = 0;
   const pollId = makePollId();
   const data: PollData = { createdAt: Date.now(), question, candidates, votes };
-  await client.set(`poll:${pollId}`, data, { ex: POLL_TTL_SECONDS });
+  await client.set(redisKeys.poll(pollId), data, { ex: POLL_TTL_SECONDS });
 
   // Record the poll under its creator's Steam ID so they can find the link again later (see
   // /api/my-polls). Done server-side at creation instead of through /api/sync: that endpoint
@@ -89,7 +90,7 @@ export async function POST(request: NextRequest) {
     try {
       // One transaction: an add that lands without its trim or expiry would leave the list over
       // its cap or kept forever.
-      const listKey = `mypolls:${owner}`;
+      const listKey = redisKeys.myPolls(owner);
       await client
         .multi()
         .zadd(listKey, { score: data.createdAt, member: pollId })

@@ -1,4 +1,5 @@
-import { TOKEN_RE, syncKeyPrefix } from "../../../syncAuth";
+import { TOKEN_RE } from "../../../syncAuth";
+import { redisKeys } from "../../../redisKeys";
 
 export { getRedis, incrInWindow } from "../../../serverUtil";
 
@@ -6,7 +7,7 @@ export { getRedis, incrInWindow } from "../../../serverUtil";
 // token gets authorized if Steam confirms it. Single use, gone after 10 minutes.
 export type PendingLink = { steamId: string; tokenHash: string };
 export const PENDING_TTL_SECONDS = 10 * 60;
-export const pendingKey = (nonce: string) => `${syncKeyPrefix()}steamlink:${nonce}`;
+export const pendingKey = redisKeys.steamLink;
 
 // Ties the attempt to the browser that started it: /callback only accepts a nonce that matches
 // this cookie, so a sign-in finished in another browser (or replayed by someone else) does nothing.

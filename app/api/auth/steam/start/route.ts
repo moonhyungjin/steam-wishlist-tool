@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
-import { TOKEN_RE, hashToken, syncKeyPrefix } from "../../../../syncAuth";
+import { TOKEN_RE, hashToken } from "../../../../syncAuth";
+import { redisKeys } from "../../../../redisKeys";
 import { allowedOrigins, loginUrl } from "../../../../steamOpenId";
 import { isSteamId64 } from "../../../../constants";
 import {
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "동기화 서버가 설정되지 않았어요." }, { status: 503 });
 
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
-  const rateKey = `${syncKeyPrefix()}ratelimit:steamlogin:${ip}`;
+  const rateKey = redisKeys.steamLoginRate(ip);
   const attempts = await incrInWindow(client, rateKey, RATE_WINDOW_SECONDS);
   if (attempts > RATE_LIMIT)
     return NextResponse.json({ error: "잠시 후 다시 시도해 주세요." }, { status: 429 });

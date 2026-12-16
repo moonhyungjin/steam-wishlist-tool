@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getRedis } from "../../serverUtil";
+import { redisKeys } from "../../redisKeys";
 import type { PollData } from "../../api/poll/route";
 import { OG_IMAGE } from "../../siteMeta";
 
@@ -18,7 +19,7 @@ export async function generateMetadata({
   const { pollId } = await params;
   let data: PollData | null = null;
   try {
-    data = (await getRedis()?.get<PollData>(`poll:${pollId}`)) ?? null;
+    data = (await getRedis()?.get<PollData>(redisKeys.poll(pollId))) ?? null;
   } catch {}
 
   if (!data) {

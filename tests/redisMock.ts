@@ -26,6 +26,9 @@ const commands = {
     store.set(k, v);
     return "OK";
   },
+  async mget(...keys: string[]) {
+    return keys.map((k) => (store.has(k) ? store.get(k) : null));
+  },
   async exists(k: string) {
     return store.has(k) ? 1 : 0;
   },
@@ -73,9 +76,14 @@ const commands = {
   async zscore(k: string, m: string) {
     return (store.get(k) as Map<string, number> | undefined)?.get(m) ?? null;
   },
-  async zrange(k: string, start: number, stop: number, opts?: { withScores?: boolean }) {
+  async zrange(
+    k: string,
+    start: number,
+    stop: number,
+    opts?: { withScores?: boolean; rev?: boolean },
+  ) {
     const sorted = [...((store.get(k) as Map<string, number> | undefined) ?? new Map())].sort(
-      (a, b) => a[1] - b[1],
+      (a, b) => (opts?.rev ? b[1] - a[1] : a[1] - b[1]),
     );
     const n = sorted.length;
     const from = start < 0 ? Math.max(0, n + start) : start;
@@ -119,6 +127,13 @@ const commands = {
   // for a key without one. SEED_SCRIPT (sync route): skip if the marker exists, else write the
   // (key, field, value) triples and set the marker - all at once, as Redis would.
   async eval(script: string, keys: string[], args: string[]) {
+    // The poll vote's compare-and-set (raw client: ARGV[1] is the text that was read).
+    if (script.includes("~= ARGV[1]")) {
+      if (raw(store.get(keys[0])) !== args[0]) return 0;
+      store.set(keys[0], parse(args[1]));
+      ttls.set(keys[0], Number(args[2]));
+      return 1;
+    }
     if (script.includes("'INCR'")) {
       const n = await commands.incr(keys[0]);
       if ((await commands.ttl(keys[0])) < 0) await commands.expire(keys[0], Number(args[0]));
@@ -130,9 +145,13 @@ const commands = {
     return 1;
   },
 };
+// What a client with automaticDeserialization: false reads back: the stored text.
+const raw = (v: unknown) => (v == null ? null : typeof v === "string" ? v : JSON.stringify(v));
 export class Redis {
-  constructor() {
+  constructor(opts?: { automaticDeserialization?: boolean }) {
     Object.assign(this, commands);
+    if (opts?.automaticDeserialization === false)
+      Object.assign(this, { get: async (k: string) => raw(await commands.get(k)) });
   }
   multi() {
     const queued: (() => Promise<unknown>)[] = [];
