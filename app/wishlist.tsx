@@ -67,6 +67,7 @@ export default function Wishlist() {
     applyHeldChanges,
     discardHeldChanges,
     conflictCount,
+    syncUnavailable,
     applyConflicts,
     discardConflicts,
     startSteamLogin,
@@ -986,6 +987,7 @@ export default function Wishlist() {
         {(view === "library" || conflictCount > 0) && (
           <SyncBanner
             link={syncLink}
+            unavailable={syncUnavailable}
             heldChanges={heldChanges}
             conflicts={conflictCount}
             conflictsOnly={view !== "library"}

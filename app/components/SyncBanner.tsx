@@ -9,9 +9,11 @@ import { CloseButton } from "./CloseButton";
 // - changes the server refused because another device or tab changed the same game first,
 //   waiting for "다시 적용 / 버리기" (shown on the wishlist tab too, since they come from both);
 // - changes made before this browser was linked, waiting for "반영 / 버리기";
-// - this browser isn't linked, so what's changed here stays here (with the way to fix it).
+// - this browser isn't linked, so what's changed here stays here (with the way to fix it);
+// - the sync server can't be used right now, so changes wait on this device.
 export function SyncBanner({
   link,
+  unavailable = false,
   heldChanges,
   conflicts,
   conflictsOnly = false,
@@ -24,6 +26,7 @@ export function SyncBanner({
   onDiscardHeld,
 }: {
   link: SyncLinkState;
+  unavailable?: boolean;
   heldChanges: number;
   conflicts: number;
   conflictsOnly?: boolean;
@@ -77,6 +80,16 @@ export function SyncBanner({
     );
 
   if (conflictsOnly) return null;
+
+  if (unavailable)
+    return (
+      <div className="syncBanner warn" role="status">
+        <span className="syncBannerText">
+          지금은 동기화 서버를 쓸 수 없어서, 바꾼 내용은 이 브라우저에만 저장돼 있어요. 서버가
+          돌아오면 자동으로 보내요.
+        </span>
+      </div>
+    );
 
   if (heldChanges > 0)
     return (

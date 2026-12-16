@@ -83,6 +83,10 @@ export function useSyncedData(steamId: string) {
   // banner shows them: 다시 적용 / 버리기 act on exactly this list, as rendered - a conflict another
   // tab adds while the user is deciding isn't swept up unseen.
   const [conflicts, setConflicts] = useState<KeptConflict[]>([]);
+  // The server refused user data because its deployment runs in the wrong environment (a 503 with
+  // unavailable: true). Nothing is lost meanwhile: the pull is skipped and unsent changes stay
+  // queued; the next answer from a healthy server clears it.
+  const [syncUnavailable, setSyncUnavailable] = useState(false);
   const [manualPlatform, setManualPlatform] = useState<Record<number, ManualPlatform>>({});
   const [manualGames, setManualGames] = useState<Record<number, Game>>({});
   const [manualPlaytime, setManualPlaytime] = useState<Record<number, number>>({});
@@ -169,8 +173,16 @@ export function useSyncedData(steamId: string) {
     });
     if (r.status === 403) return "locked";
     if (r.status === 413) return "tooLarge";
+    if (r.status === 503) {
+      const d = await r.json().catch(() => null);
+      if (d?.unavailable && isActive(id)) setSyncUnavailable(true);
+      return "retry";
+    }
     if (r.ok) {
-      if (isActive(id)) setSyncLink((prev) => (prev === "locked" ? prev : "linked"));
+      if (isActive(id)) {
+        setSyncUnavailable(false);
+        setSyncLink((prev) => (prev === "locked" ? prev : "linked"));
+      }
       const d = await r.json().catch(() => null);
       return Array.isArray(d?.conflicts) && d.conflicts.length ? { conflicts: d.conflicts } : "ok";
     }
@@ -323,6 +335,7 @@ export function useSyncedData(steamId: string) {
       // The previous account's queue keeps its unsent ops and goes on sending them; held ones stay
       // saved under that account and are replayed over its server copy when it's opened again.
       setHeldChanges(0);
+      setSyncUnavailable(false);
     }
     activeSyncIdRef.current = id;
     // This account's own conflicts - each account's are stored apart.
@@ -367,11 +380,20 @@ export function useSyncedData(steamId: string) {
     fetch(`/api/sync?steamid=${encodeURIComponent(id)}`, {
       headers: token ? { "x-sync-token": token } : undefined,
     })
-      .then((r) => r.json())
+      .then(async (r) => {
+        const d = await r.json();
+        // Not an empty record: keep everything shown and queued here, and say why it isn't saved.
+        if (r.status === 503 && d?.unavailable) {
+          if (isActive(id)) setSyncUnavailable(true);
+          return null;
+        }
+        return d;
+      })
       .then((d) => {
-        if (!d.configured) return;
+        if (!d?.configured) return;
         // Switched accounts while this was in flight - it's the previous account's record.
         if (activeSyncIdRef.current !== null && activeSyncIdRef.current !== id) return;
+        setSyncUnavailable(false);
         refreshConflicts(id);
         setSyncLink(d.linked === true ? "linked" : d.linked === false ? "locked" : "unclaimed");
         const canWrite = d.linked !== false;
@@ -561,6 +583,7 @@ export function useSyncedData(steamId: string) {
     applyHeldChanges,
     discardHeldChanges,
     conflictCount: conflicts.length,
+    syncUnavailable,
     applyConflicts,
     discardConflicts,
     startSteamLogin,
