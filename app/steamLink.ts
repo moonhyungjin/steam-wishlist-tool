@@ -38,14 +38,19 @@ export function rememberSteamLinkReturn(steamId: string, view: View) {
 // account's; for an account it has no token for, a fresh one is minted here and kept until the
 // return. Kept in localStorage rather than sessionStorage: on a phone the return can land in
 // another tab. Also kept: the tab and the "이 정보 저장" choice, which a page reload would reset.
-// One entry per attempt (the last few), since every tab shares the key: a sign-in started in
-// another tab meanwhile neither overwrites this one's fresh token nor gets taken by its return.
+// One entry per attempt (the last few), since every tab shares the key, each under the id the
+// server gave the attempt (attempt), which comes back with its return (?a=): a sign-in started in
+// another tab meanwhile neither overwrites this one's entry nor gets taken by its return.
+// Kept longer than the server keeps the attempt (10 minutes, PENDING_TTL_SECONDS), so a return that
+// comes too late still finds its entry - and the tab and "이 정보 저장" it was started from - and
+// says the time ran out; past this, an entry is only a token that was never authorized.
 const SIGN_IN_KEY = "steamSignIn";
 const SIGN_IN_MAX_AGE_MS = 30 * 60 * 1000;
-const MAX_PENDING = 3;
+const MAX_PENDING = 5;
 // The server takes at most this many (MAX_CANDIDATES in app/api/auth/steam/shared.ts).
 const MAX_CANDIDATES = 20;
-type PendingSignIn = { token: string; view: View; remember: boolean; at: number };
+type PendingSignIn = { token: string; view: View; remember: boolean; at: number; attempt?: string };
+const ATTEMPT_RE = /^[0-9a-f]{16}$/;
 
 // The attempts still pending, oldest first.
 function pendingSignIns(): PendingSignIn[] {
@@ -60,6 +65,7 @@ function pendingSignIns(): PendingSignIn[] {
         view: p.view === "library" ? "library" : "wishlist",
         remember: p.remember !== false,
         at: Number(p.at),
+        ...(ATTEMPT_RE.test(p.attempt) ? { attempt: p.attempt as string } : {}),
       }));
   } catch {
     return [];
@@ -108,81 +114,80 @@ export async function startSteamSignIn(view: View, remember: boolean): Promise<s
       body: JSON.stringify({ signIn: true, candidates }),
     });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok || typeof d.url !== "string") return d.error ?? "Steam 로그인을 시작하지 못했어요.";
+    if (!r.ok || typeof d.url !== "string" || !ATTEMPT_RE.test(d.attempt)) {
+      dropPendingSignIn(token);
+      return d.error ?? "Steam 로그인을 시작하지 못했어요.";
+    }
+    savePendingSignIns(
+      pendingSignIns().map((p) => (p.token === token ? { ...p, attempt: d.attempt } : p)),
+    );
     window.location.href = d.url;
     return null;
   } catch {
+    dropPendingSignIn(token);
     return "Steam 로그인을 시작하지 못했어요. 네트워크 상태를 확인해 주세요.";
   }
 }
 
 // After a sign-in that named no account: the URL's sid says which account Steam confirmed, but a
 // URL is easy to make up - so it only counts once /api/sync confirms that a token this browser
-// holds is now verified for it: the one it already had for that account, else one of the fresh
-// ones pending, which then becomes this account's token (and its attempt is done). true = this
-// browser is now Steam-verified for sid.
-export async function confirmSteamSignIn(sid: string, fresh: string[]): Promise<boolean> {
+// holds is now verified for it: the one it already had for that account, else the attempt's
+// fresh one, which then becomes this account's token. Either way the attempt is over (a later
+// made-up link must not find it still pending). true = this browser is now Steam-verified for sid.
+export async function confirmSteamSignIn(sid: string, fresh: string): Promise<boolean> {
   const own = peekSyncToken(sid);
-  const tokens = [...new Set([...(own ? [own] : []), ...[...fresh].reverse()])];
-  for (const token of tokens) {
-    try {
-      const r = await fetch(`/api/sync?steamid=${encodeURIComponent(sid)}`, {
-        headers: { "x-sync-token": token },
-      });
-      const d = await r.json().catch(() => null);
-      if (!r.ok || d?.linked !== true || d?.verified !== true) continue;
-      if (token !== own && !setSyncToken(sid, token)) return false;
-      // The attempt that linked it: its fresh token, or (own token reused) the latest one.
-      dropPendingSignIn(token === own ? fresh[fresh.length - 1] : token);
-      return true;
-    } catch {}
+  try {
+    for (const token of [...new Set([...(own ? [own] : []), fresh])]) {
+      try {
+        const r = await fetch(`/api/sync?steamid=${encodeURIComponent(sid)}`, {
+          headers: { "x-sync-token": token },
+        });
+        const d = await r.json().catch(() => null);
+        if (!r.ok || d?.linked !== true || d?.verified !== true) continue;
+        return token === own || setSyncToken(sid, token);
+      } catch {}
+    }
+    return false;
+  } finally {
+    dropPendingSignIn(fresh);
   }
-  // Not confirmed: this attempt is over (a later made-up link must not find it still pending).
-  if (fresh.length) dropPendingSignIn(fresh[fresh.length - 1]);
-  return false;
 }
 
 // Reads the result the server put in the URL (once: the param is removed right away, so a reload
 // doesn't show it again) together with where the user was. null when this load isn't a return
 // from Steam.
-// A return from a sign-in that named no account comes with signIn: the fresh tokens pending, the
+// A return from a sign-in that named no account comes with signIn: that attempt's fresh token, the
 // tab and "이 정보 저장" from before the trip, and sid if Steam confirmed an account (still to be
-// checked with confirmSteamSignIn). Told apart from the sync panel's sign-in by sid, or - for a
-// failed one, which has none - by this tab not having started a panel sign-in. An sid with no
-// sign-in pending is ignored.
+// checked with confirmSteamSignIn). Told apart from the sync panel's sign-in by the attempt id
+// (a) matching one of this browser's pending sign-ins. An sid with no such sign-in is ignored.
 export function takeSteamLinkReturn(): {
   result: SteamLinkResult;
   steamId?: string;
   view?: View;
-  signIn?: { tokens: string[]; view: View; remember: boolean; sid?: string };
+  signIn?: { token: string; view: View; remember: boolean; sid?: string };
 } | null {
   const url = new URL(window.location.href);
   const raw = url.searchParams.get("steamLink");
   if (raw === null) return null;
   const sid = url.searchParams.get("sid");
+  const attempt = url.searchParams.get("a");
   url.searchParams.delete("steamLink");
   url.searchParams.delete("sid");
+  url.searchParams.delete("a");
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   const result = RESULTS.has(raw as SteamLinkResult) ? (raw as SteamLinkResult) : "fail";
-  let panelReturn: string | null = null;
-  try {
-    panelReturn = sessionStorage.getItem(RETURN_KEY);
-  } catch {}
-  const pending = pendingSignIns();
-  const latest = pending[pending.length - 1];
-  if (sid !== null) {
-    if (!latest || result !== "ok" || !isSteamId64(sid)) return null;
-    const tokens = pending.map((p) => p.token);
-    return { result, signIn: { tokens, view: latest.view, remember: latest.remember, sid } };
+  const entry = attempt ? pendingSignIns().find((p) => p.attempt === attempt) : undefined;
+  if (entry) {
+    const { token, view, remember } = entry;
+    if (sid !== null && result === "ok" && isSteamId64(sid))
+      return { result, signIn: { token, view, remember, sid } };
+    dropPendingSignIn(token);
+    return { result: result === "ok" ? "fail" : result, signIn: { token, view, remember } };
   }
-  if (!panelReturn && latest) {
-    dropPendingSignIn(latest.token);
-    const failed = result === "ok" ? "fail" : result;
-    return { result: failed, signIn: { tokens: [], view: latest.view, remember: latest.remember } };
-  }
+  if (sid !== null) return null;
   let saved: { steamId?: unknown; view?: unknown } = {};
   try {
-    saved = JSON.parse(panelReturn ?? "{}") ?? {};
+    saved = JSON.parse(sessionStorage.getItem(RETURN_KEY) ?? "{}") ?? {};
     sessionStorage.removeItem(RETURN_KEY);
   } catch {}
   return {

@@ -7,11 +7,12 @@ import { isSteamId64 } from "../../../../constants";
 import {
   COOKIE_PATH,
   MAX_CANDIDATES,
-  NONCE_COOKIE,
   PENDING_TTL_SECONDS,
+  attemptId,
   envBlocked,
   getRedis,
   incrInWindow,
+  nonceCookie,
   pendingKey,
   type PendingLink,
 } from "../shared";
@@ -69,8 +70,8 @@ export async function POST(request: NextRequest) {
   };
   await client.set(pendingKey(nonce), pending, { ex: PENDING_TTL_SECONDS });
 
-  const res = NextResponse.json({ url: loginUrl(origin, nonce) });
-  res.cookies.set(NONCE_COOKIE, nonce, {
+  const res = NextResponse.json({ url: loginUrl(origin, nonce), attempt: attemptId(nonce) });
+  res.cookies.set(nonceCookie(nonce), nonce, {
     httpOnly: true,
     secure: origin.startsWith("https://"),
     // Lax, not Strict: the callback is a top-level navigation coming back from steamcommunity.com.

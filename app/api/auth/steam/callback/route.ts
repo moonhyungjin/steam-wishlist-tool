@@ -6,8 +6,10 @@ import {
   COOKIE_PATH,
   NONCE_COOKIE,
   NONCE_RE,
+  attemptId,
   envBlocked,
   getRedis,
+  nonceCookie,
   pendingKey,
   type PendingLink,
 } from "../shared";
@@ -15,24 +17,33 @@ import {
 // Steam sends the browser back here after the sign-in. If Steam confirms that the signed-in
 // account is the one /start was called for, the browser token remembered there gets authorized
 // (as verified) for that account's synced record. Always ends on the home page with
-// ?steamLink=ok|mismatch|expired|fail - the page reads it once and shows the result. A sign-in
+// ?steamLink=ok|mismatch|expired|fail - the page reads it once and shows the result - and &a= with
+// the attempt's id (see ../shared), so the page knows which of its attempts came back. A sign-in
 // that didn't name an account links whichever one Steam confirmed and adds &sid= with its id; the
 // page doesn't take that id's word for it, but asks /api/sync whether its token is now verified.
 export async function GET(request: NextRequest) {
   const origin = request.nextUrl.origin;
   const home = new URL("/", allowedOrigins().has(origin) ? origin : PRODUCTION_URL);
+  const nonce = request.nextUrl.searchParams.get("n") ?? "";
+  const wellFormed = NONCE_RE.test(nonce);
+  // This attempt's own cookie; another attempt's, in another tab, is left alone.
+  const cookie = !wellFormed
+    ? null
+    : request.cookies.get(nonceCookie(nonce))?.value === nonce
+      ? nonceCookie(nonce)
+      : request.cookies.get(NONCE_COOKIE)?.value === nonce
+        ? NONCE_COOKIE
+        : null;
   const finish = (result: "ok" | "mismatch" | "expired" | "fail", sid?: string) => {
     home.searchParams.set("steamLink", result);
     if (sid) home.searchParams.set("sid", sid);
+    if (wellFormed) home.searchParams.set("a", attemptId(nonce));
     const res = NextResponse.redirect(home, 303);
-    res.cookies.set(NONCE_COOKIE, "", { path: COOKIE_PATH, maxAge: 0 });
+    if (cookie) res.cookies.set(cookie, "", { path: COOKIE_PATH, maxAge: 0 });
     return res;
   };
   if (!allowedOrigins().has(origin)) return finish("fail");
-
-  const nonce = request.nextUrl.searchParams.get("n") ?? "";
-  const cookieNonce = request.cookies.get(NONCE_COOKIE)?.value ?? "";
-  if (!NONCE_RE.test(nonce) || nonce !== cookieNonce) return finish("expired");
+  if (!cookie) return finish("expired");
 
   // Wrong environment: back home as a failed sign-in, before any Redis access.
   if (envBlocked(request)) return finish("fail");
