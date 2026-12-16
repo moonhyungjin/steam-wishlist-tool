@@ -1,11 +1,14 @@
-// Deploy and rollback between production's code and this branch, against a REAL Redis: the sync
-// route of a git ref (default origin/main, i.e. what production runs) and this branch's, on the
+// Deploy and rollback between an earlier production version and this branch, against a REAL Redis:
+// the sync route of a git ref (default 4a555c0, the last version with the single-key claim - a
+// rollback to it is the one that changes who may write) and this branch's, on the
 // same database with production's bare keys, as they'd share production's Upstash after a deploy
 // or a rollback. Opt-in, like tests/redis-real.test.ts (run the two one after the other - both
 // flush the database):
 //   docker run -d --rm --name swt-redis-verify -p 127.0.0.1:6390:6379 redis:7.4-alpine
 //   REAL_REDIS_PORT=6390 npx vitest run tests/rollback-real.test.ts
 // The ref's files are copied out of git into tests/.rollback-main/ (git-ignored) for the run.
+// The last describe does the same for the auth module of AUTH_REF (default a3fddc7, the first
+// version with multi-token auth): this branch and that version must read each other's claims.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,7 +17,10 @@ import { NextRequest } from "next/server";
 import { RespConn, plain, startAdapter, type Adapter } from "./realRedis/upstashAdapter";
 
 const PORT = Number(process.env.REAL_REDIS_PORT ?? 0);
-const REF = process.env.ROLLBACK_REF ?? "origin/main";
+const REF = process.env.ROLLBACK_REF ?? "4a555c0";
+const AUTH_REF = process.env.ROLLBACK_AUTH_REF ?? "a3fddc7";
+const AUTH_SNAPSHOT = join(__dirname, ".rollback-auth");
+const AUTH_FILES = ["app/syncAuth.ts", "app/redisKeys.ts", "app/countries.ts", "app/siteMeta.ts"];
 const SNAPSHOT = join(__dirname, ".rollback-main");
 const SNAPSHOT_FILES = ["app/api/sync/route.ts", "app/syncOps.ts"];
 
@@ -242,5 +248,63 @@ describe.skipIf(!PORT)(`deploy and rollback against ${REF} (real Redis)`, () => 
     // what one version stored, the other reads identically
     expect(await get(main, A)).toEqual(await get(dev, A));
     expect((await get(main, A)).manualGames[-5]).toEqual(game);
+  });
+
+  describe(`auth written by this branch and by ${AUTH_REF} (real Redis)`, () => {
+    type Auth = typeof import("../app/syncAuth");
+    let old: Pick<Auth, "linkState" | "authorizeWrite" | "linkVerified">;
+    let now: Auth;
+    let client: () => NonNullable<ReturnType<typeof util.getRedis>>;
+    beforeAll(async () => {
+      for (const f of AUTH_FILES) {
+        const out = join(AUTH_SNAPSHOT, f);
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, execFileSync("git", ["show", `${AUTH_REF}:${f}`]));
+      }
+      const snapshotAuth = "./.rollback-auth/app/syncAuth";
+      old = (await import(/* @vite-ignore */ snapshotAuth)) as Auth;
+      now = auth;
+      client = () => util.getRedis()!;
+    });
+    afterAll(() => rmSync(AUTH_SNAPSHOT, { recursive: true, force: true }));
+    const h = (t: string) => now.hashToken(t);
+
+    it("claims, Steam links and the 10-token limit made here mean the same there", async () => {
+      expect(await now.authorizeWrite(client(), A, h(T1), Date.now())).toBe(true);
+      await now.linkVerified(client(), A, h(T2), Date.now());
+      expect(await old.linkState(client(), A, T1)).toBe(false); // unverified stray, dropped
+      expect(await old.linkState(client(), A, T2)).toBe(true);
+      expect(await old.authorizeWrite(client(), A, h(T2), Date.now())).toBe(true);
+      expect(await old.authorizeWrite(client(), A, h(TX), Date.now())).toBe(false);
+      const many = Array.from({ length: 11 }, (_, i) => (i + 0x10).toString(16).padStart(64, "0"));
+      for (const [i, t] of many.entries())
+        await now.linkVerified(client(), A, h(t), Date.now() + i);
+      expect(await old.linkState(client(), A, many[0])).toBe(false);
+      expect(await old.linkState(client(), A, many[10])).toBe(true);
+    });
+
+    it("and what that version wrote reads the same here, verified state included", async () => {
+      expect(await old.authorizeWrite(client(), C, h(T3), Date.now())).toBe(true);
+      expect(await now.linkStatus(client(), C, T3)).toEqual({ linked: true, verified: false });
+      await old.linkVerified(client(), C, h(T4), Date.now());
+      expect(await now.linkStatus(client(), C, T4)).toEqual({ linked: true, verified: true });
+      expect(await now.linkStatus(client(), C, T3)).toEqual({ linked: false, verified: false });
+      expect(await now.authorizeWrite(client(), C, h(T4), Date.now())).toBe(true);
+      expect(await now.authorizeWrite(client(), C, h(TX), Date.now())).toBe(false);
+    });
+
+    it("a legacy claim migrated by either version, and a takeover made here, look the same to both", async () => {
+      await client().set(`syncauth:${D}`, { hash: h(T1), updatedAt: Date.now() - 91 * DAY });
+      expect(await now.linkState(client(), D, T1)).toBe(true);
+      expect(await old.linkState(client(), D, T1)).toBe(true);
+      expect(await now.authorizeWrite(client(), D, h(T3), Date.now())).toBe(true);
+      expect(await old.linkState(client(), D, T1)).toBe(false);
+      expect(await old.linkState(client(), D, T3)).toBe(true);
+      await redis("FLUSHDB");
+      await client().set(`syncauth:${D}`, { hash: h(T1), updatedAt: Date.now() });
+      expect(await old.linkState(client(), D, T1)).toBe(true); // migrated by that version
+      expect(await now.linkStatus(client(), D, T1)).toEqual({ linked: true, verified: false });
+      expect(await now.authorizeWrite(client(), D, h(TX), Date.now())).toBe(false);
+    });
   });
 });

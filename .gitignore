@@ -38,3 +38,4 @@ next-env.d.ts
 
 # opt-in rollback test: the production ref's files, copied out of git for the run
 /tests/.rollback-main/
+/tests/.rollback-auth/
