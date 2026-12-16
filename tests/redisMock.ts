@@ -134,19 +134,20 @@ const commands = {
   // for a key without one. SEED_SCRIPT (sync route): skip if the marker exists, else write the
   // (key, field, value) triples and set the marker - all at once, as Redis would.
   async eval(script: string, keys: string[], args: string[]) {
-    // The sync route's checked write: (key, field, had, text, action, new text) sixes.
+    // The sync route's checked write: (index into KEYS, field, had, text, action, new text) sixes.
     if (script.includes("'HGET'")) {
       evalCalls.cas++;
       const hook = evalCalls.beforeCas;
       evalCalls.beforeCas = null;
       hook?.();
+      const key = (i: number) => keys[Number(args[i]) - 1];
       for (let i = 0; i < args.length; i += 6) {
-        const cur = (store.get(args[i]) as Map<string, string> | undefined)?.get(args[i + 1]);
+        const cur = (store.get(key(i)) as Map<string, string> | undefined)?.get(args[i + 1]);
         if (args[i + 2] === "1" ? cur !== args[i + 3] : cur !== undefined) return 0;
       }
       for (let i = 0; i < args.length; i += 6) {
-        if (args[i + 4] === "set") hash(args[i]).set(args[i + 1], args[i + 5]);
-        else if (args[i + 4] === "del") hash(args[i]).delete(args[i + 1]);
+        if (args[i + 4] === "set") hash(key(i)).set(args[i + 1], args[i + 5]);
+        else if (args[i + 4] === "del") hash(key(i)).delete(args[i + 1]);
       }
       return 1;
     }
