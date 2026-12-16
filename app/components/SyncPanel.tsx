@@ -10,6 +10,7 @@ import { CloseButton } from "./CloseButton";
 export function SyncPanel({
   steamId,
   link,
+  verified,
   onLink,
   onSteamLogin,
   heldChanges,
@@ -17,6 +18,7 @@ export function SyncPanel({
 }: {
   steamId: string;
   link: SyncLinkState;
+  verified: boolean;
   onLink: (code: string) => boolean;
   onSteamLogin: () => Promise<string | null>;
   heldChanges: number;
@@ -50,32 +52,43 @@ export function SyncPanel({
               Steam으로 로그인하거나, 연결된 기기의 코드를 아래에 입력해 주세요.
             </p>
           )}
-          {link === "linked" && <p className="syncNotice ok">이 기기가 이 기록에 연결돼 있어요.</p>}
-          <div className="syncRow">
-            <span className="syncLabel">Steam 로그인</span>
-            <button
-              type="button"
-              className={link === "locked" ? "pollBarBtn" : "pollBarBtnGhost"}
-              disabled={starting}
-              onClick={async () => {
-                setStarting(true);
-                setLoginError("");
-                const err = await onSteamLogin();
-                if (err) {
-                  setLoginError(err);
-                  setStarting(false);
-                }
-              }}
-            >
-              {starting ? "이동 중…" : "Steam으로 로그인해서 연결"}
-            </button>
-          </div>
-          <p className="myPollsEmpty">
-            비밀번호는 Steam 사이트에만 입력하고, 이 사이트는 로그인한 Steam ID만 전달받아요. 이
-            계정으로 로그인하면 이 브라우저가 연결되고, 로그인으로 확인되지 않은 다른 연결은
-            해제돼요.
-          </p>
-          {loginError && <p className="syncNotice warn">{loginError}</p>}
+          {link === "linked" && verified && (
+            <p className="syncNotice ok">
+              Steam 로그인으로 확인된 연결이에요. 여기서 바꾼 내용이 서버에 저장돼요.
+            </p>
+          )}
+          {link === "linked" && !verified && (
+            <p className="syncNotice ok">이 기기가 이 기록에 연결돼 있어요.</p>
+          )}
+          {!(link === "linked" && verified) && (
+            <>
+              <div className="syncRow">
+                <span className="syncLabel">Steam 로그인</span>
+                <button
+                  type="button"
+                  className={link === "locked" ? "pollBarBtn" : "pollBarBtnGhost"}
+                  disabled={starting}
+                  onClick={async () => {
+                    setStarting(true);
+                    setLoginError("");
+                    const err = await onSteamLogin();
+                    if (err) {
+                      setLoginError(err);
+                      setStarting(false);
+                    }
+                  }}
+                >
+                  {starting ? "이동 중…" : "Steam으로 로그인해서 연결"}
+                </button>
+              </div>
+              <p className="myPollsEmpty">
+                비밀번호는 Steam 사이트에만 입력하고, 이 사이트는 로그인한 Steam ID만 전달받아요. 이
+                계정으로 로그인하면 이 브라우저가 연결되고, 로그인으로 확인되지 않은 다른 연결은
+                해제돼요.
+              </p>
+              {loginError && <p className="syncNotice warn">{loginError}</p>}
+            </>
+          )}
           <div className="syncRow">
             <span className="syncLabel">이 기기의 코드</span>
             <code className="syncCode">
