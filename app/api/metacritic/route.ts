@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sleep } from "../../constants";
 import { fetchUpstream, getRedis, parseAppids } from "../../serverUtil";
+import { redisKeys } from "../../redisKeys";
 
 // This is the old, per-game, unofficial appdetails endpoint - it's what used to rate-limit the
 // whole app (IP-based, not key-based, so it's a server-wide risk regardless of visitor count).
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
 
   if (client) {
     const cached = await client.mget<(MetacriticCacheEntry | null)[]>(
-      ...appids.map((id) => `metacritic:${id}`),
+      ...appids.map(redisKeys.metacritic),
     );
     toFetch = [];
     appids.forEach((id, i) => {
@@ -69,7 +70,9 @@ export async function GET(request: NextRequest) {
 
   if (client && Object.keys(freshEntries).length) {
     await Promise.all(
-      Object.entries(freshEntries).map(([id, entry]) => client.set(`metacritic:${id}`, entry)),
+      Object.entries(freshEntries).map(([id, entry]) =>
+        client.set(redisKeys.metacritic(Number(id)), entry),
+      ),
     );
   }
   for (const [id, entry] of Object.entries(freshEntries)) scores[Number(id)] = entry.score;

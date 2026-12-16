@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { store, ttls } from "./redisMock";
+import { redisKeys } from "../app/redisKeys";
 
 vi.mock("@upstash/redis", () => import("./redisMock"));
 process.env.UPSTASH_REDIS_REST_URL = "http://fake";
@@ -245,12 +246,12 @@ describe("/api/auth/steam start + callback", () => {
     for (let i = 0; i < 21; i++)
       last = (await startReq(A, ID, { "x-forwarded-for": "9.9.9.9" })).status;
     expect(last).toBe(429);
-    expect(ttls.get("ratelimit:steamlogin:9.9.9.9")).toBe(600);
+    expect(ttls.get(redisKeys.steamLoginRate("9.9.9.9"))).toBe(600);
   });
 
   it("a counter left without an expiry by the old two-call version gets one on its next hit", async () => {
-    store.set("ratelimit:steamlogin:8.8.8.8", 500); // stuck: over the limit, no TTL
+    store.set(redisKeys.steamLoginRate("8.8.8.8"), 500); // stuck: over the limit, no TTL
     expect((await startReq(A, ID, { "x-forwarded-for": "8.8.8.8" })).status).toBe(429);
-    expect(ttls.get("ratelimit:steamlogin:8.8.8.8")).toBe(600);
+    expect(ttls.get(redisKeys.steamLoginRate("8.8.8.8"))).toBe(600);
   });
 });

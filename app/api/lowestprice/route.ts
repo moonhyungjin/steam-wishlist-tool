@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchUpstream, getRedis, parseAppids } from "../../serverUtil";
 import type { LowestPrice } from "../../types";
-import { DEFAULT_COUNTRY, parseCountry } from "../../countries";
+import { parseCountry } from "../../countries";
+import { redisKeys } from "../../redisKeys";
 
 // All-time-low price via IsThereAnyDeal (https://isthereanydeal.com) - Steam's own store API has
 // no price-history endpoint, so this is the only source for "is this actually a good deal"
@@ -41,11 +42,8 @@ export async function GET(request: NextRequest) {
   if (!client) return NextResponse.json({ prices: {}, configured: false });
 
   // The ITAD low is in the store region's own currency, so the cache has to be per-country too.
-  // KR keeps the original bare `price:{appid}` key (everything cached before regions existed was
-  // KR), so existing entries stay valid; every other region gets its own `price:{cc}:{appid}`.
   const country = parseCountry(request.nextUrl.searchParams.get("cc"));
-  const cacheKey = (appid: number) =>
-    country === DEFAULT_COUNTRY ? `price:${appid}` : `price:${country}:${appid}`;
+  const cacheKey = (appid: number) => redisKeys.lowestPrice(country, appid);
   const cacheKeys = appids.map(cacheKey);
   const cached = await client.mget<(PriceCacheEntry | null)[]>(...cacheKeys);
 

@@ -10,7 +10,8 @@ import {
   type SyncMapName,
   type SyncMaps,
 } from "../../syncOps";
-import { TOKEN_RE, authorizeWrite, hashToken, linkState, syncKeyPrefix } from "../../syncAuth";
+import { TOKEN_RE, authorizeWrite, hashToken, linkState } from "../../syncAuth";
+import { redisKeys } from "../../redisKeys";
 
 // Cross-device sync for the data that can't be re-fetched from Steam - play status, like/dislike,
 // stars, achievement % and manually-added games. Wishlist/library game lists stay localStorage-only
@@ -22,11 +23,11 @@ import { TOKEN_RE, authorizeWrite, hashToken, linkState, syncKeyPrefix } from ".
 // per-entry HSET/HDEL - see app/syncOps.ts for why writes are ops instead of whole maps. Values are
 // opaque JSON strings on purpose, so nothing on the server re-encodes them (an empty array stays
 // an array). `sync2:{id}` marks that the record exists.
-const metaKey = (steamId: string) => `${syncKeyPrefix()}sync2:${steamId}`;
-const mapKey = (steamId: string, map: SyncMapName) => `${syncKeyPrefix()}sync2:${steamId}:${map}`;
+const metaKey = redisKeys.syncMeta;
+const mapKey = redisKeys.syncMap;
 // The whole-record JSON this route stored before per-entry ops. Read once, on the record's first
 // access, to seed the hashes, then left to expire.
-const legacyKey = (steamId: string) => `${syncKeyPrefix()}sync:${steamId}`;
+const legacyKey = redisKeys.syncLegacy;
 type LegacyData = Partial<Record<SyncMapName, Record<string, unknown>>> & {
   manualRemovedIds?: number[];
 };

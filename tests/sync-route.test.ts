@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 import { store, ttls } from "./redisMock";
+import { redisKeys } from "../app/redisKeys";
 
 vi.mock("@upstash/redis", () => import("./redisMock"));
 process.env.UPSTASH_REDIS_REST_URL = "http://fake";
@@ -41,7 +42,7 @@ beforeEach(() => {
 const DAYS_91 = 91 * 24 * 60 * 60 * 1000;
 // Backdates a token's last write.
 const age = (token: string, ms: number) =>
-  (store.get(`syncauth2:${ID}`) as Map<string, number>).set(
+  (store.get(redisKeys.authTokens(ID)) as Map<string, number>).set(
     `h:${hashToken(token)}`,
     Date.now() - ms,
   );
@@ -85,12 +86,12 @@ describe("/api/sync write protection", () => {
   });
 
   it("keeps reading a claim stored in the old single-token shape", async () => {
-    store.set(`syncauth:${ID}`, { hash: hashToken(A), updatedAt: Date.now() });
+    store.set(redisKeys.authLegacy(ID), { hash: hashToken(A), updatedAt: Date.now() });
     expect((await (await get(A)).json()).linked).toBe(true);
     expect((await post(B)).status).toBe(403);
     expect((await post(A)).status).toBe(200);
     // the old key is never rewritten, so an instance still on the old code keeps working
-    expect(store.get(`syncauth:${ID}`)).toEqual({
+    expect(store.get(redisKeys.authLegacy(ID))).toEqual({
       hash: hashToken(A),
       updatedAt: expect.any(Number),
     });
@@ -220,7 +221,7 @@ describe("/api/sync per-entry ops", () => {
   });
 
   it("seeds from the legacy whole-record JSON once, dropping tombstoned manual games", async () => {
-    store.set(`sync:${ID}`, {
+    store.set(redisKeys.syncLegacy(ID), {
       statusMap: { 1: "completed", [-9]: "playing", 4: "planned", abc: "playing" },
       ratingMap: {},
       manualGames: {
@@ -238,7 +239,7 @@ describe("/api/sync per-entry ops", () => {
     expect(d.manualRemovedIds).toBeUndefined();
     // later writes go on top of the seeded data, and the legacy copy is never read again
     await post(A, setStatus(2, "playing"));
-    store.set(`sync:${ID}`, { statusMap: { 99: "dropped" } });
+    store.set(redisKeys.syncLegacy(ID), { statusMap: { 99: "dropped" } });
     expect((await read()).statusMap).toEqual({ 1: "completed", "-9": "playing", 2: "playing" });
   });
 
