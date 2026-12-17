@@ -77,6 +77,15 @@ describe("envPrefix", () => {
     ]);
   });
 
+  it("the private-achievement mark follows the environment prefix like the record it guards", () => {
+    env("production");
+    expect(redisKeys.achievementPrivate(OWNER)).toBe(`achpriv:${OWNER}`);
+    env("preview");
+    expect(redisKeys.achievementPrivate(OWNER)).toBe(`preview:achpriv:${OWNER}`);
+    env(undefined);
+    expect(redisKeys.achievementPrivate(OWNER)).toBe(`local:achpriv:${OWNER}`);
+  });
+
   it("price and Metacritic caches are shared by every environment", () => {
     for (const e of ["production", "preview", undefined]) {
       env(e);

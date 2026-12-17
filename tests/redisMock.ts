@@ -126,6 +126,12 @@ const commands = {
   async hget(k: string, f: string) {
     return (store.get(k) as Map<string, string> | undefined)?.get(f) ?? null;
   },
+  async hkeys(k: string) {
+    return [...((store.get(k) as Map<string, string> | undefined)?.keys() ?? [])];
+  },
+  async hexists(k: string, f: string) {
+    return (store.get(k) as Map<string, string> | undefined)?.has(f) ? 1 : 0;
+  },
   async hgetall(k: string) {
     const h = store.get(k) as Map<string, string> | undefined;
     return h?.size ? Object.fromEntries([...h].map(([f, v]) => [f, parse(v)])) : null;
@@ -134,6 +140,35 @@ const commands = {
   // for a key without one. SEED_SCRIPT (sync route): skip if the marker exists, else write the
   // (index into KEYS, field, value) triples and set the marker - all at once, as Redis would.
   async eval(script: string, keys: string[], args: string[]) {
+    // The achievements route's private mark: delete + mark (n pairs), then lift marks older than
+    // a public answer's send time.
+    if (script.includes("local n = tonumber(ARGV[1])")) {
+      const [map, mark] = keys;
+      const n = Number(args[0]);
+      let i = 1;
+      for (let k = 0; k < n; k++, i += 2) {
+        hash(map).delete(args[i]);
+        if (Number(args[i + 1]) > Number(hash(mark).get(args[i]) ?? 0))
+          hash(mark).set(args[i], args[i + 1]);
+      }
+      for (; i < args.length; i += 2) {
+        const cur = (store.get(mark) as Map<string, string> | undefined)?.get(args[i]);
+        if (cur != null && Number(cur) < Number(args[i + 1])) hash(mark).delete(args[i]);
+      }
+      return 1;
+    }
+    // The sync route's base-less write: (index, field, set/aset/del, text) fours; aset skipped
+    // while the game is marked private (the last key).
+    if (script.includes("'HEXISTS'")) {
+      const mark = store.get(keys[keys.length - 1]) as Map<string, string> | undefined;
+      for (let i = 0; i < args.length; i += 4) {
+        const key = keys[Number(args[i]) - 1];
+        if (args[i + 2] === "del") hash(key).delete(args[i + 1]);
+        else if (args[i + 2] === "set" || !mark?.has(args[i + 1]))
+          hash(key).set(args[i + 1], args[i + 3]);
+      }
+      return 1;
+    }
     // The sync route's checked write: (index into KEYS, field, had, text, action, new text) sixes.
     if (script.includes("'HGET'")) {
       evalCalls.cas++;
