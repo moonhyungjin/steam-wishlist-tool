@@ -113,6 +113,26 @@ export const RECHECK_MS: Record<Exclude<AchievementCheckState, "failed">, number
   none: 30 * DAY_MS,
   private: 7 * DAY_MS,
 };
+// Each game's weekly slot: the day of the week (UTC day number mod 7) it's re-checked on, fixed per
+// account and game - the same on every device and every reload. A game whose answer is at least a
+// day old is asked again on its slot day, and in any case once its answer is 7 days old. Right
+// after a first full load every game is due within 1-7 days instead of all on day 7; from then on
+// its checks fall on its slot day, exactly 7 days apart. So a daily visitor's re-checks spread
+// over the week, and no game goes longer than 7 days between checks.
+export const RECHECK_SLOTS = 7;
+export function recheckSlot(steamId: string, appid: number): number {
+  let h = 0x811c9dc5;
+  for (const ch of `${steamId}:${appid}`) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193);
+  return (h >>> 0) % RECHECK_SLOTS;
+}
+// Whether an ok/private answer given on day `last` is due again today.
+function weeklyDue(steamId: string, appid: number, last: number, today: number): boolean {
+  const age = today - last;
+  return (
+    age >= RECHECK_SLOTS || (age >= 1 && today % RECHECK_SLOTS === recheckSlot(steamId, appid))
+  );
+}
+
 // After the 1st, 2nd, 3rd... failure in a row (network, Steam 5xx), the next automatic try.
 const FAIL_RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000, DAY_MS];
 // Never checked but played this recently: asked first, with what was played since a check.
@@ -139,6 +159,7 @@ type PlanItem = {
   achievementStats?: boolean;
 };
 export type PlanInput = {
+  steamId: string;
   items: PlanItem[];
   map: Record<number, AchievementValue>;
   checks: AchievementChecks;
@@ -155,13 +176,15 @@ export type PlanInput = {
 //   0 played since its last check, or never checked and played in the last two weeks
 //   1 never checked, played, shown by the current filters
 //   2 never checked, played; or failed and due for another try
-//   3 answer aged out (ok/private 7 days, none 30 days), or a result with no check date
+//   3 answer due again (ok/private: on its weekly slot day, at most 7 days - see recheckSlot;
+//     none: 30 days), or a result with no check date
 //   4 any of the above that likely has no achievements (stats flag off / no category 22),
 //     or a "none" this device has no date for
 // A game never played and never checked isn't asked (includeUnplayed aside) - it shows nothing,
 // not 0%, until it's played or asked for.
 export function planAchievementChecks(p: PlanInput): number[] {
   const out: { appid: number; tier: number; played: number; pt: number }[] = [];
+  const today = dayNumber(p.now);
   for (const item of p.items) {
     const appid = item.appid;
     const played = item.lastPlayedTimestamp ?? null;
@@ -175,7 +198,9 @@ export function planAchievementChecks(p: PlanInput): number[] {
       else if (check.s === "failed") {
         const wait = FAIL_RETRY_MS[Math.min((check.n ?? 1) - 1, FAIL_RETRY_MS.length - 1)];
         if (p.includeUnplayed || p.now >= check.at + wait) tier = 2;
-      } else if (p.now - check.at >= RECHECK_MS[check.s]) tier = 3;
+      } else if (check.s === "none") {
+        if (p.now - check.at >= RECHECK_MS.none) tier = 3;
+      } else if (weeklyDue(p.steamId, appid, dayNumber(check.at), today)) tier = 3;
     } else if (value === null) {
       if (hasPlay) tier = 4;
     } else if (value !== undefined) {
@@ -186,7 +211,7 @@ export function planAchievementChecks(p: PlanInput): number[] {
       else {
         const start = value.checkedOn * DAY_MS;
         if (played != null && played >= start) tier = 0;
-        else if (p.now - start >= RECHECK_MS.ok) tier = 3;
+        else if (weeklyDue(p.steamId, appid, value.checkedOn, today)) tier = 3;
       }
     } else if (hasPlay || p.includeUnplayed) {
       if (played != null && p.now - played < RECENT_PLAY_MS) tier = 0;
