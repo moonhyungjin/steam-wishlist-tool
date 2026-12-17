@@ -128,7 +128,11 @@ describe.skipIf(!PORT)(`deploy and rollback against ${REF} (real Redis)`, () => 
     await redis("SET", `sync:${L2}`, JSON.stringify(legacy));
     const fromMain = await get(main, L1);
     const fromDev = await get(dev, L2);
-    expect(fromDev).toEqual(fromMain);
+    // The one deliberate difference: an achievement value with no check date isn't served until
+    // it's checked again (it stays stored - the hashes below are identical).
+    const { 1: undated, ...servedAchievements } = fromMain.achievementMap;
+    expect(undated).toEqual(legacy.achievementMap[1]);
+    expect(fromDev).toEqual({ ...fromMain, achievementMap: servedAchievements });
     const maps = ["statusMap", "ratingMap", "starMap", "achievementMap"];
     for (const map of [...maps, "manualPlatform", "manualGames", "manualPlaytime"])
       expect(await redis("HGETALL", `sync2:${L2}:${map}`)).toEqual(
