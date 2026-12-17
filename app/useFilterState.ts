@@ -1,5 +1,6 @@
 "use client";
 import { useLayoutEffect, useState } from "react";
+import { LIBRARY_SORT_OPTIONS, WISHLIST_SORT_OPTIONS } from "./constants";
 import type { ManualPlatform, PlayStatus, Rating, SortKey, StarRating } from "./types";
 
 // Every piece of "what the user has narrowed/sorted the list by" UI state, plus its toggles - kept
@@ -110,7 +111,7 @@ export function useFilterState() {
     const s = saved as Partial<Record<keyof typeof snapshot, unknown>>;
     const bool = (v: unknown) => v === true;
     const list = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
-    if (typeof s.sortKey === "string") setSortKey(s.sortKey as SortKey);
+    if ([...WISHLIST_SORT_OPTIONS, ...LIBRARY_SORT_OPTIONS].some((o) => o.value === s.sortKey)) setSortKey(s.sortKey as SortKey);
     if (typeof s.nameQuery === "string") setNameQuery(s.nameQuery);
     if (typeof s.minDiscount === "number") setMinDiscount(s.minDiscount);
     setExcludeEarlyAccess(bool(s.excludeEarlyAccess));
