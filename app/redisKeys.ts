@@ -62,6 +62,9 @@ export const redisKeys = {
   syncMeta: (steamId: string) => scoped(`sync2:${steamId}`),
   syncMap: (steamId: string, map: SyncMapName) => scoped(`sync2:${steamId}:${map}`),
   syncLegacy: (steamId: string) => scoped(`sync:${steamId}`),
+  // Games Steam answered as private (appid -> when that check was sent, ms). Written only by
+  // /api/achievements; never served. See PRIVATE_SCRIPT there.
+  achievementPrivate: (steamId: string) => scoped(`achpriv:${steamId}`),
   // Write authorization (app/syncAuth.ts).
   authLegacy: (steamId: string) => scoped(`syncauth:${steamId}`),
   authTokens: (steamId: string) => scoped(`syncauth2:${steamId}`),

@@ -5,7 +5,7 @@ import {
   STEAM_ID_ERROR,
   envBlocked,
   fetchUpstream,
-  getRedis,
+  getRawRedis,
   jsonError,
   parseAppids,
 } from "../../serverUtil";
@@ -22,6 +22,35 @@ import { dayNumber } from "../../achievements";
 // shows: a private game's numbers never leave this route, and whatever the shared record still held
 // for it is deleted here - checked against Steam, not taken from the caller, so any visitor can
 // trigger that cleanup but nobody can choose what it removes.
+//
+// The private mark: a game Steam answered as private gets its stored value deleted and a mark in
+// redisKeys.achievementPrivate, in one script. While marked, /api/sync neither serves nor accepts
+// an achievement value for it - whatever an old tab, an offline queue or an older version sends.
+// Only this route lifts the mark, on a successful (200) answer from Steam for that game; a 429,
+// 5xx, 401, timeout or other 4xx says nothing about privacy and leaves it. Each mark and each lift
+// carries the time its Steam request was sent, so a public answer to an older request that
+// arrives late can't lift a mark set by a newer one. The mark has no expiry: it only goes away
+// when Steam itself says the game is public again, so no queued value can slip in after it lapses.
+const PRIVATE_SCRIPT = `
+local n = tonumber(ARGV[1])
+local i = 2
+for k = 1, n do
+  local id, t = ARGV[i], tonumber(ARGV[i + 1])
+  redis.call('HDEL', KEYS[1], id)
+  local cur = tonumber(redis.call('HGET', KEYS[2], id) or '0')
+  if t > cur then redis.call('HSET', KEYS[2], id, ARGV[i + 1]) end
+  i = i + 2
+end
+if i <= #ARGV and redis.call('EXISTS', KEYS[2]) == 1 then
+  while i <= #ARGV do
+    local id, t = ARGV[i], tonumber(ARGV[i + 1])
+    local cur = redis.call('HGET', KEYS[2], id)
+    if cur and tonumber(cur) < t then redis.call('HDEL', KEYS[2], id) end
+    i = i + 2
+  end
+end
+return 1
+`;
 
 export async function GET(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid");
@@ -39,6 +68,9 @@ export async function GET(request: NextRequest) {
     { achieved: number; total: number; percent: number; checkedOn: number } | null
   > = {};
   const privateIds: number[] = [];
+  // When each game's Steam request was sent, and which got a successful answer (see PRIVATE_SCRIPT).
+  const sentAt: Record<number, number> = {};
+  const publicIds: number[] = [];
   const checkedOn = dayNumber(Date.now());
   let blocked = false;
   let retryAfter: number | undefined;
@@ -58,6 +90,7 @@ export async function GET(request: NextRequest) {
           url.searchParams.set("key", key);
           url.searchParams.set("steamid", steamId);
           url.searchParams.set("l", "koreana");
+          sentAt[appid] = Date.now();
           const response = await fetchUpstream(url);
           // 429 is Steam slowing us down; 401 means the key itself was refused. Neither says
           // anything about this game, so nothing is recorded and the client waits before more.
@@ -95,6 +128,7 @@ export async function GET(request: NextRequest) {
           }
           const data = await response.json();
           const list = data.playerstats?.achievements;
+          if (data.playerstats?.success === true) publicIds.push(appid);
           if (!data.playerstats?.success || !Array.isArray(list) || !list.length) {
             achievements[String(appid)] = null;
             return;
@@ -114,15 +148,18 @@ export async function GET(request: NextRequest) {
     );
     if (i + 5 < appids.length && !blocked) await sleep(150);
   }
-  if (privateIds.length && !envBlocked(request)) {
+  if ((privateIds.length || publicIds.length) && !envBlocked(request)) {
     try {
-      await getRedis()?.hdel(
-        redisKeys.syncMap(steamId, "achievementMap"),
-        ...privateIds.map(String),
+      const pairs = (ids: number[]) => ids.flatMap((id) => [String(id), String(sentAt[id])]);
+      await getRawRedis()?.eval(
+        PRIVATE_SCRIPT,
+        [redisKeys.syncMap(steamId, "achievementMap"), redisKeys.achievementPrivate(steamId)],
+        [String(privateIds.length), ...pairs(privateIds), ...pairs(publicIds)],
       );
     } catch {
-      // The record keeps the old value for now; the next check that sees it private tries again,
-      // and /api/sync stops serving it once it's ACHIEVEMENT_SERVE_DAYS old regardless.
+      // Nothing changed: a private game keeps its old value (and no mark) until the next check
+      // that sees it private tries again - /api/sync stops serving it once it's
+      // ACHIEVEMENT_SERVE_DAYS old regardless. A public answer leaves an existing mark in place.
     }
   }
   return NextResponse.json({

@@ -117,23 +117,53 @@ return 1
 `;
 const CAS_ATTEMPTS = 5;
 
+// Achievement values for a game Steam last answered as private (see the private mark in
+// app/api/achievements/route.ts) are neither served nor written. A write that names one is skipped
+// on its own - it counts as done for the client, and every other op of the request still applies.
+const privKey = redisKeys.achievementPrivate;
+const isAchievementSet = (o: SyncOp) => o.map === "achievementMap" && o.op === "set";
+
+// Ops without a base (older clients, and achievement results), in request order, with achievement
+// writes checked against the private mark in the same step. KEYS: the hashes, then the mark.
+// ARGV comes in fours: the hash's index in KEYS, field, "set"/"aset"/"del", the new text.
+const GUARDED_WRITE_SCRIPT = `
+local mark = KEYS[#KEYS]
+for i = 1, #ARGV, 4 do
+  local key = KEYS[tonumber(ARGV[i])]
+  local op = ARGV[i + 2]
+  if op == 'del' then redis.call('HDEL', key, ARGV[i + 1])
+  elseif op == 'set' or redis.call('HEXISTS', mark, ARGV[i + 1]) == 0 then
+    redis.call('HSET', key, ARGV[i + 1], ARGV[i + 3])
+  end
+end
+return 1
+`;
+
 // Applies ops that carry a base (see decideOps in app/syncOps.ts): read the touched fields as
 // stored text, decide in JS, then write only if none of them changed in between. Returns the
 // conflicted entries, or null if other writers kept winning the race (the client retries later).
 async function applyChecked(raw: Redis, steamId: string, ops: SyncOp[]): Promise<string[] | null> {
   const touched = [...new Map(ops.map((o) => [entryKey(o), o])).values()];
+  const guarded = [...new Set(ops.filter(isAchievementSet).map((o) => String(o.appid)))];
   for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
     const tx = raw.multi();
     for (const o of touched) tx.hget(mapKey(steamId, o.map), String(o.appid));
+    for (const id of guarded) tx.hget(privKey(steamId), id);
     const texts = (await tx.exec()) as (string | null)[];
     const read = new Map(touched.map((o, i) => [entryKey(o), texts[i]]));
+    const marked = new Set(guarded.filter((_, i) => texts[touched.length + i] != null));
+    const live = ops.filter((o) => !(isAchievementSet(o) && marked.has(String(o.appid))));
     const { outcomes, writes } = decideOps((map, appid): EntryState => {
       const t = read.get(`${map}:${appid}`);
       return t == null ? { has: false } : { has: true, value: decode(t) };
-    }, ops);
-    const conflicts = ops.filter((_, i) => outcomes[i] === "conflict").map(entryKey);
+    }, live);
+    const conflicts = live.filter((_, i) => outcomes[i] === "conflict").map(entryKey);
     if (!writes.size) return conflicts;
     const keys = [...new Set(touched.map((o) => mapKey(steamId, o.map)))];
+    // An achievement write goes ahead only if its game is still unmarked when it lands.
+    const unmarked = guarded.filter((id) => !marked.has(id));
+    if (unmarked.length) keys.push(privKey(steamId));
+    const markArgs = unmarked.flatMap((id) => [String(keys.length), id, "0", "", "keep", ""]);
     const args = touched.flatMap((o) => {
       const t = read.get(entryKey(o));
       const w = writes.get(entryKey(o));
@@ -146,7 +176,7 @@ async function applyChecked(raw: Redis, steamId: string, ops: SyncOp[]): Promise
         w?.state.has ? JSON.stringify(w.state.value) : "",
       ];
     });
-    if (Number(await raw.eval(CAS_SCRIPT, keys, args)) === 1) return conflicts;
+    if (Number(await raw.eval(CAS_SCRIPT, keys, [...args, ...markArgs])) === 1) return conflicts;
   }
   return null;
 }
@@ -154,11 +184,16 @@ async function applyChecked(raw: Redis, steamId: string, ops: SyncOp[]): Promise
 async function readMaps(client: Redis, steamId: string): Promise<SyncMaps> {
   const tx = client.multi();
   for (const map of SYNC_MAPS) tx.hgetall(mapKey(steamId, map));
-  const rows = (await tx.exec()) as (Record<string, unknown> | null)[];
+  tx.hkeys(privKey(steamId));
+  const rows = (await tx.exec()) as unknown[];
   const maps = emptyMaps();
   SYNC_MAPS.forEach((map, i) => {
-    for (const [id, v] of Object.entries(rows[i] ?? {})) maps[map][Number(id)] = decode(v);
+    const row = (rows[i] ?? {}) as Record<string, unknown>;
+    for (const [id, v] of Object.entries(row)) maps[map][Number(id)] = decode(v);
   });
+  // A marked game's value should already be gone (deleted with the mark); never served regardless.
+  for (const id of (rows[SYNC_MAPS.length] as string[] | null) ?? [])
+    delete maps.achievementMap[Number(id)];
   return maps;
 }
 
@@ -217,6 +252,17 @@ export async function POST(request: NextRequest) {
   // A client from before base values sends none: its ops are written unconditionally, as they
   // always were - one transaction, in request order (a set then a delete of one entry ends deleted).
   if (ops.every((o) => o.had === undefined)) {
+    if (ops.some(isAchievementSet)) {
+      const keys = [...new Set(ops.map((o) => mapKey(steamId, o.map)))];
+      const args = ops.flatMap((o) => [
+        String(keys.indexOf(mapKey(steamId, o.map)) + 1),
+        String(o.appid),
+        o.op === "del" ? "del" : isAchievementSet(o) ? "aset" : "set",
+        o.op === "set" ? JSON.stringify(o.value) : "",
+      ]);
+      await getRawRedis()!.eval(GUARDED_WRITE_SCRIPT, [...keys, privKey(steamId)], args);
+      return NextResponse.json({ ok: true, linked: true, dropped, conflicts: [] });
+    }
     const tx = client.multi();
     for (const o of ops) {
       if (o.op === "set")

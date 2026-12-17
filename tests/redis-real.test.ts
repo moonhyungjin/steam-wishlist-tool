@@ -584,4 +584,121 @@ describe.skipIf(!PORT)("real Redis (local container)", () => {
       expect(Number(await redis("TTL", r.keys.poll(pollId)))).toBeGreaterThan(29 * 24 * 3600);
     });
   });
+  describe("private achievement mark (PRIVATE_SCRIPT, guarded writes)", () => {
+    const today = Math.floor(Date.now() / 86_400_000);
+    const v = (achieved: number) => ({
+      achieved,
+      total: 2,
+      percent: achieved * 50,
+      checkedOn: today,
+    });
+    const ach = (appid: number, value: unknown = v(1), base = {}) => ({
+      map: "achievementMap",
+      appid,
+      op: "set",
+      value,
+      ...base,
+    });
+    let steam: Record<number, number> = {};
+    const ask = async (...appids: number[]) => {
+      const realFetch = globalThis.fetch;
+      process.env.STEAM_API_KEY = "test-key";
+      globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+        const u = new URL(String(url));
+        if (u.hostname !== "api.steampowered.com") return realFetch(url, init);
+        const status = steam[Number(u.searchParams.get("appid"))] ?? 500;
+        const body =
+          status === 403
+            ? { playerstats: { error: "Profile is not public", success: false } }
+            : { playerstats: { success: true, achievements: [{ achieved: 1 }, { achieved: 0 }] } };
+        return new Response(JSON.stringify(body), { status });
+      }) as typeof fetch;
+      try {
+        const route = await import("../app/api/achievements/route");
+        return await (
+          await route.GET(
+            new NextRequest(
+              `http://localhost/api/achievements?steamid=${ID}&appids=${appids.join(",")}`,
+            ),
+          )
+        ).json();
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    };
+    const mark = () => r.keys.achievementPrivate(ID);
+
+    it("deletes and marks in one script; GET and both write paths keep the game out", async () => {
+      expect((await send(ach(1), ach(2), st({ op: "set", value: "playing" }))).status).toBe(200);
+      steam = { 1: 403, 2: 200 };
+      const from = adapter.log.length;
+      await ask(1, 2);
+      const sent = adapter.log.slice(from).flatMap((l) => l.commands);
+      expect(sent.map((c) => c[0].toUpperCase())).toEqual(["EVAL"]);
+      expect(await hget("achievementMap", 1)).toBeNull();
+      expect(await redis("HKEYS", mark())).toEqual(["1"]);
+      // Base-less (today's achievement ops, older clients) and checked (mixed) paths.
+      await send(ach(1), ach(3, null));
+      await send(
+        ach(1, v(2), { had: false }),
+        st({ appid: 5, op: "set", value: "dropped", had: false }),
+      );
+      expect(await hget("achievementMap", 1)).toBeNull();
+      expect(await hget("achievementMap", 3)).toBe("null");
+      const d = await get();
+      expect(Object.keys(d.achievementMap).sort()).toEqual(["2", "3"]);
+      expect(d.statusMap).toEqual({ 1: "playing", 5: "dropped" });
+    });
+
+    it("only a later public answer lifts it; Steam trouble doesn't", async () => {
+      steam = { 1: 403 };
+      await ask(1);
+      for (const status of [429, 500, 401]) {
+        steam = { 1: status };
+        await ask(1);
+        expect(await redis("HKEYS", mark())).toEqual(["1"]);
+      }
+      await redis("HSET", mark(), "1", String(Date.now() + 60_000)); // a newer private answer
+      steam = { 1: 200 };
+      await ask(1);
+      expect(await redis("HKEYS", mark())).toEqual(["1"]);
+      await redis("HSET", mark(), "1", String(Date.now() - 1000));
+      await ask(1);
+      expect(await redis("HKEYS", mark())).toEqual([]);
+      expect((await send(ach(1))).status).toBe(200);
+      expect(Object.keys((await get()).achievementMap)).toEqual(["1"]);
+    });
+
+    it("a mark landing between a checked write's read and its write stops just that entry", async () => {
+      adapter.before.push({
+        match: "keep",
+        run: async () => {
+          await redis("HSET", mark(), "1", String(Date.now()));
+        },
+      });
+      const res = await send(
+        ach(1, v(1), { had: false }),
+        st({ appid: 7, op: "set", value: "playing", had: false }),
+      );
+      expect(res.status).toBe(200);
+      expect(await hget("achievementMap", 1)).toBeNull();
+      expect(await hget("statusMap", 7)).toBe('"playing"');
+    });
+
+    it("many writes racing a private answer never leave the value behind", async () => {
+      await send(ach(1));
+      steam = { 1: 403 };
+      await Promise.all([
+        ask(1),
+        ...Array.from({ length: 10 }, (_, i) =>
+          send(ach(1, v(i % 3), i % 2 ? { had: false } : {})),
+        ),
+      ]);
+      // Whatever order they landed in: once the mark is set, no later write got through, and the
+      // mark's own step deleted whatever was there before it.
+      expect(await redis("HKEYS", mark())).toEqual(["1"]);
+      await send(ach(1));
+      expect(await hget("achievementMap", 1)).toBeNull();
+    });
+  });
 });
