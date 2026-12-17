@@ -1530,9 +1530,12 @@ button:disabled {
        whose parent has no definite height, collapsing this to near-nothing - flex: none lets the
        explicit height apply instead. 100vh instead of a fixed px value so the list fills the rest
        of the screen once scrolled past the sidebar, rather than an arbitrary fixed box - listWrap
-       (flex: 1) then automatically gets 100vh minus whatever sectionHead actually renders at. */
+       (flex: 1) then automatically gets 100vh minus whatever sectionHead actually renders at.
+       100dvh where supported: a phone's 100vh is the height with its address bar hidden, so with
+       the bar showing the page scrolled that much past the "Library" title before stopping. */
     flex: none;
     height: 100vh;
+    height: 100dvh;
   }
   .row {
     flex-direction: column;
