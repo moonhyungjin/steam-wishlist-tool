@@ -4,6 +4,8 @@
 // since - with per-entry ops, two devices only ever overwrite each other on the very same entry,
 // and a deletion is an explicit op instead of "the key is missing", so it reaches other devices.
 
+import { dayNumber, validAchievementValue } from "./achievements";
+
 export const SYNC_MAPS = [
   "statusMap",
   "ratingMap",
@@ -50,13 +52,7 @@ function validValue(map: SyncMapName, v: unknown): boolean {
     case "starMap":
       return isNum(v) && v >= 0.5 && v <= 5 && v * 2 === Math.round(v * 2);
     case "achievementMap":
-      return (
-        v === null ||
-        (typeof v === "object" &&
-          isNum((v as Record<string, unknown>).achieved) &&
-          isNum((v as Record<string, unknown>).total) &&
-          isNum((v as Record<string, unknown>).percent))
-      );
+      return validAchievementValue(v, dayNumber(Date.now()));
     case "manualPlatform":
       return typeof v === "string" && v.length > 0 && v.length <= 32;
     case "manualGames":
