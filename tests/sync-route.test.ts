@@ -201,6 +201,31 @@ describe("/api/sync per-entry ops", () => {
     expect(d.achievementMap).toEqual({ 7: null });
   });
 
+  it("serves only achievement results Steam confirmed public recently", async () => {
+    const today = Math.floor(Date.now() / 86_400_000);
+    const at = (checkedOn?: number) => ({ achieved: 1, total: 2, percent: 50, checkedOn });
+    await post(A, {
+      ops: [
+        { map: "achievementMap", appid: 1, op: "set", value: at(today) },
+        { map: "achievementMap", appid: 2, op: "set", value: at(today - 14) },
+        { map: "achievementMap", appid: 3, op: "set", value: at(today - 15) },
+        {
+          map: "achievementMap",
+          appid: 4,
+          op: "set",
+          value: { achieved: 1, total: 2, percent: 50 },
+        },
+        { map: "achievementMap", appid: 5, op: "set", value: null },
+        { map: "statusMap", appid: 3, op: "set", value: "playing" },
+      ],
+    });
+    const d = await read();
+    expect(Object.keys(d.achievementMap).sort()).toEqual(["1", "2", "5"]);
+    // Left out of what's served, not deleted - and nothing else is affected.
+    expect(d.statusMap).toEqual({ 3: "playing" });
+    expect(await client().hget(redisKeys.syncMap(ID, "achievementMap"), "3")).toBeTruthy();
+  });
+
   it("reports whether a record exists", async () => {
     expect((await read()).exists).toBe(false);
     await post(A);

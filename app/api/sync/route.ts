@@ -16,6 +16,7 @@ import {
 } from "../../syncOps";
 import { TOKEN_RE, authorizeWrite, hashToken, linkStatus } from "../../syncAuth";
 import { redisKeys } from "../../redisKeys";
+import { dayNumber, servableAchievements } from "../../achievements";
 
 // Cross-device sync for the data that can't be re-fetched from Steam - play status, like/dislike,
 // stars, achievement % and manually-added games. Wishlist/library game lists stay localStorage-only
@@ -171,6 +172,8 @@ export async function GET(request: NextRequest) {
   if (!client) return NextResponse.json({ configured: false });
   const exists = await ensureRecord(client, steamId, false);
   const maps = exists ? await readMaps(client, steamId) : emptyMaps();
+  // Readable by anyone with the id: only achievement results Steam recently confirmed public.
+  maps.achievementMap = servableAchievements(maps.achievementMap, dayNumber(Date.now()));
   // linked: true = this caller's token owns the record, false = someone else's does, null = not
   // claimed yet (the first write will claim it). verified, only for a caller whose token may write:
   // that token was authorized by a Steam sign-in (see linkStatus).

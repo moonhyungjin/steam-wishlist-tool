@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { achievementOps } from "../app/achievements";
+import { achievementOps, servableAchievements } from "../app/achievements";
+
+describe("servableAchievements", () => {
+  it("keeps null and recently confirmed values, drops stale and undated ones", () => {
+    const at = (checkedOn?: number) => ({ achieved: 1, total: 2, percent: 50, checkedOn });
+    expect(
+      servableAchievements({ 1: at(100), 2: at(86), 3: at(85), 4: at(), 5: null }, 100),
+    ).toEqual({ 1: at(100), 2: at(86), 5: null });
+  });
+});
 
 const v = (achieved: number, total: number, checkedOn?: number) => ({
   achieved,

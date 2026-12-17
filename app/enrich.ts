@@ -165,8 +165,8 @@ export async function enrichAchievements(
   appids: number[],
   steamId: string,
   initial: Record<number, AchievementInfo | null>,
-  // Called with just the entries each chunk checked.
-  onUpdate: (updates: Record<number, AchievementInfo | null>) => void,
+  // Called with just the entries each chunk checked, and the games Steam answered as private.
+  onUpdate: (updates: Record<number, AchievementInfo | null>, privateIds: number[]) => void,
   // Ids in this set get re-fetched even if already in `initial` - everything else only fills in
   // gaps. Achievement % can only change for games actually played since the last check, so
   // "새로고침" only forces the handful of most-recently-played games instead of the whole library -
@@ -179,14 +179,16 @@ export async function enrichAchievements(
     const chunk = targets.slice(i, i + ACHIEVEMENT_CHUNK);
     const d = await getJson<{
       achievements?: Record<string, AchievementInfo | null>;
+      private?: number[];
       blocked?: boolean;
     }>(`/api/achievements?steamid=${encodeURIComponent(steamId)}&appids=${chunk.join(",")}`);
     if (!d) return;
+    const privateIds = Array.isArray(d.private) ? d.private : [];
     const updates: Record<number, AchievementInfo | null> = {};
     for (const [id, info] of Object.entries(d.achievements ?? {})) {
-      updates[Number(id)] = info as AchievementInfo | null;
+      if (!privateIds.includes(Number(id))) updates[Number(id)] = info as AchievementInfo | null;
     }
-    onUpdate(updates);
+    onUpdate(updates, privateIds);
     if (d.blocked) return;
   }
 }

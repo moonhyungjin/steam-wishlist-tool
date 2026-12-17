@@ -390,8 +390,8 @@ export default function Wishlist() {
     if (checkingAchievements.has(appid) || !id) return;
     setCheckingAchievements((prev) => new Set(prev).add(appid));
     try {
-      await enrichAchievements([appid], id, {}, (updates) => {
-        if (activeSyncIdRef.current === id) updateAchievements(updates);
+      await enrichAchievements([appid], id, {}, (updates, privateIds) => {
+        if (activeSyncIdRef.current === id) updateAchievements(updates, privateIds);
       });
     } catch {
     } finally {
@@ -1016,8 +1016,8 @@ export default function Wishlist() {
         achievementOrder,
         id,
         currentAchievements(),
-        (updates) => {
-          if (live()) updateAchievements(updates);
+        (updates, privateIds) => {
+          if (live()) updateAchievements(updates, privateIds);
         },
         recentIds,
       ).catch(() => {});
