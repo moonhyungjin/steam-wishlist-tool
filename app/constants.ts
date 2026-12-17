@@ -86,6 +86,8 @@ export const MANUAL_REMOVED_STORAGE_KEY = "library:manualRemoved";
 // Steam store region (price currency + ITAD low) - a per-browser preference like the layout mode,
 // deliberately not part of the cross-device sync blob.
 export const COUNTRY_STORAGE_KEY = "country";
+// sessionStorage: this tab's view and filters, restored on a reload (see wishlist.tsx).
+export const VIEW_STATE_KEY = "ui:viewState";
 // Bump this whenever the Game shape changes - otherwise old cached entries silently keep
 // missing the new fields forever, since "resume from cache" treats them as already loaded.
 export const CACHE_VERSION = 13;

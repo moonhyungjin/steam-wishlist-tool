@@ -87,7 +87,48 @@ export function useFilterState() {
   function togglePlatformFilter(p: "steam" | ManualPlatform) {
     setPlatformFilter((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]));
   }
+  // What a reload of this tab restores (see VIEW_STATE_KEY in wishlist.tsx): the narrowing and
+  // sorting, not which groups are open.
+  const snapshot = {
+    sortKey,
+    nameQuery,
+    minDiscount,
+    excludeEarlyAccess,
+    excludeComingSoon,
+    excludeNotLowest,
+    koreanFilter,
+    excludeDemo,
+    excludeFree,
+    genreFilter,
+    statusFilter,
+    ratingFilter,
+    starFilter,
+    platformFilter,
+  };
+  function restore(saved: unknown) {
+    if (!saved || typeof saved !== "object") return;
+    const s = saved as Partial<Record<keyof typeof snapshot, unknown>>;
+    const bool = (v: unknown) => v === true;
+    const list = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
+    if (typeof s.sortKey === "string") setSortKey(s.sortKey as SortKey);
+    if (typeof s.nameQuery === "string") setNameQuery(s.nameQuery);
+    if (typeof s.minDiscount === "number") setMinDiscount(s.minDiscount);
+    setExcludeEarlyAccess(bool(s.excludeEarlyAccess));
+    setExcludeComingSoon(bool(s.excludeComingSoon));
+    setExcludeNotLowest(bool(s.excludeNotLowest));
+    if (s.koreanFilter === "supported" || s.koreanFilter === "unsupported")
+      setKoreanFilter(s.koreanFilter);
+    setExcludeDemo(bool(s.excludeDemo));
+    setExcludeFree(bool(s.excludeFree));
+    setGenreFilter(list<number>(s.genreFilter));
+    setStatusFilter(list<PlayStatus | "none">(s.statusFilter));
+    setRatingFilter(list<Rating | "none">(s.ratingFilter));
+    setStarFilter(list<StarRating | "none">(s.starFilter));
+    setPlatformFilter(list<"steam" | ManualPlatform>(s.platformFilter));
+  }
   return {
+    snapshot,
+    restore,
     sortKey,
     setSortKey,
     nameQuery,

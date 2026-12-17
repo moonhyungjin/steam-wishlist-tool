@@ -88,6 +88,25 @@ test.describe("library filters (status / rating / stars from synced data)", () =
     await expect(page.getByText("Action Two")).toHaveCount(0);
   });
 
+  test("a reload (pull-to-refresh) keeps the tab and filters; a new tab starts on defaults", async ({
+    page,
+  }) => {
+    await setup(page);
+    await page.getByLabel(/^액션 \(2\)/).check({ force: true });
+    await expect(page.getByText("Rpg One")).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
+    await expect(page.getByText("Action One").first()).toBeVisible();
+    await expect(page.getByText("Rpg One")).toHaveCount(0);
+    await expect(page.getByLabel(/^액션 \(2\)/)).toBeChecked();
+
+    const fresh = await page.context().newPage();
+    await mockApis(fresh, base);
+    await mockGenreGames(fresh);
+    await fresh.goto("/");
+    await expect(fresh.getByRole("heading", { name: "Wishlist", exact: true })).toBeVisible();
+  });
+
   test("별점 filter", async ({ page }) => {
     await setup(page);
     await open(page, "별점");

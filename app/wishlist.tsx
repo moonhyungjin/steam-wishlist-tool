@@ -21,6 +21,7 @@ import {
   LIBRARY_CACHE_KEY,
   STEAM_ID_STORAGE_KEY,
   COUNTRY_STORAGE_KEY,
+  VIEW_STATE_KEY,
   CACHE_VERSION,
   ROW_HEIGHT,
   MOBILE_ROW_HEIGHT,
@@ -364,6 +365,20 @@ export default function Wishlist() {
     starFilter,
     platformFilter,
   } = filters;
+  // This tab's view and filters, kept across a reload (pull-to-refresh on a phone reloads the
+  // page). sessionStorage: per tab and gone with it, so a new tab still opens on the defaults.
+  const viewStateReady = useRef(false);
+  const filterSnapshot = JSON.stringify(filters.snapshot);
+  useEffect(() => {
+    if (!viewStateReady.current) return;
+    try {
+      sessionStorage.setItem(
+        VIEW_STATE_KEY,
+        JSON.stringify({ view, filters: JSON.parse(filterSnapshot) }),
+      );
+    } catch {}
+  }, [view, filterSnapshot]);
+
   const statusCounts = useMemo(
     () =>
       countBy(
@@ -742,7 +757,18 @@ export default function Wishlist() {
         setSteamLinkResult(linkReturn.result);
         if (linkReturn.view) setView(linkReturn.view);
       }
-      const startView = signIn?.view ?? linkReturn?.view ?? view;
+      let savedViewState: { view?: unknown; filters?: unknown } | null = null;
+      try {
+        savedViewState = JSON.parse(sessionStorage.getItem(VIEW_STATE_KEY) ?? "null");
+      } catch {}
+      const savedView =
+        savedViewState?.view === "library" || savedViewState?.view === "wishlist"
+          ? savedViewState.view
+          : null;
+      if (savedView && !signIn && !linkReturn?.view) setView(savedView);
+      filters.restore(savedViewState?.filters);
+      viewStateReady.current = true;
+      const startView = signIn?.view ?? linkReturn?.view ?? savedView ?? view;
       const savedId = localStorage.getItem(STEAM_ID_STORAGE_KEY);
       if (savedId) setSteamId(savedId);
       const savedCountryRaw = localStorage.getItem(COUNTRY_STORAGE_KEY);
