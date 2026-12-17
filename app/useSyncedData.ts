@@ -34,6 +34,7 @@ import {
   type SyncOp,
 } from "./syncOps";
 import { tabQueues } from "./syncTabs";
+import { achievementOps } from "./achievements";
 import {
   dropConflictEntries,
   dropUnchanged,
@@ -315,14 +316,10 @@ export function useSyncedData(steamId: string) {
     );
   }
   // Only the entries that were just checked - merged into whatever is current, so a slow
-  // background pass never puts back a map from before a pull or another update.
+  // background pass never puts back a map from before a pull or another update. Results equal to
+  // what's stored make no op, so they cost no write here or on the server.
   function updateAchievements(updates: Record<number, AchievementInfo | null>) {
-    const ops: SyncOp[] = Object.entries(updates).map(([id, value]) => ({
-      map: "achievementMap",
-      appid: Number(id),
-      op: "set",
-      value,
-    }));
+    const ops = achievementOps(achievementMapRef.current, updates);
     if (ops.length) change(ops);
   }
 

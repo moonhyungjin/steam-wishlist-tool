@@ -80,7 +80,14 @@ export type Rating = "like" | "dislike";
 // "별점" - purely personal enjoyment, separate from whether I'd recommend it to someone else.
 // Half-star increments (1~5, step 0.5).
 export type StarRating = 0.5 | 1 | 1.5 | 2 | 2.5 | 3 | 3.5 | 4 | 4.5 | 5;
-export type AchievementInfo = { achieved: number; total: number; percent: number };
+// checkedOn: the UTC day (app/achievements.ts dayNumber) Steam last confirmed this publicly. Absent
+// on values stored before it existed.
+export type AchievementInfo = {
+  achieved: number;
+  total: number;
+  percent: number;
+  checkedOn?: number;
+};
 // Games bought outside Steam (Epic, STOVE, ...) with no API to pull from - added by hand, matched
 // by name against Steam's public search purely for metadata (image/genres/metacritic), completely
 // unrelated to whether this Steam account actually owns them. Kept in their own storage key, apart
