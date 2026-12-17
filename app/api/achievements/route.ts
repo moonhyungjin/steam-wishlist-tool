@@ -3,10 +3,25 @@ import { isSteamId64, sleep } from "../../constants";
 import {
   NO_KEY_ERROR,
   STEAM_ID_ERROR,
+  envBlocked,
   fetchUpstream,
+  getRedis,
   jsonError,
   parseAppids,
 } from "../../serverUtil";
+import { redisKeys } from "../../redisKeys";
+import { dayNumber } from "../../achievements";
+
+// Answer shape: achievements[appid] is the result ({achieved,total,percent,checkedOn}) or null for
+// "no achievements"; an appid left out is unknown for now (Steam trouble). A game Steam answered
+// as private is in `private` - and, for pages loaded before that field existed, also null in
+// achievements, the only way they ever represented it (they show nothing for null). `blocked`:
+// Steam refused further requests; retryAfter (seconds) is its own hint, when it sent one.
+//
+// Only the official per-game API is used. Steam's answer is the only thing deciding what a game
+// shows: a private game's numbers never leave this route, and whatever the shared record still held
+// for it is deleted here - checked against Steam, not taken from the caller, so any visitor can
+// trigger that cleanup but nobody can choose what it removes.
 
 export async function GET(request: NextRequest) {
   const steamId = request.nextUrl.searchParams.get("steamid");
@@ -19,9 +34,18 @@ export async function GET(request: NextRequest) {
   const appids = parseAppids(raw, 100);
   if (!Array.isArray(appids)) return appids;
 
-  const achievements: Record<string, { achieved: number; total: number; percent: number } | null> =
-    {};
+  const achievements: Record<
+    string,
+    { achieved: number; total: number; percent: number; checkedOn: number } | null
+  > = {};
+  const privateIds: number[] = [];
+  const checkedOn = dayNumber(Date.now());
   let blocked = false;
+  let retryAfter: number | undefined;
+  const noteRetryAfter = (response: Response) => {
+    const s = Number(response.headers.get("retry-after"));
+    if (Number.isFinite(s) && s > 0) retryAfter = Math.max(retryAfter ?? 0, Math.min(s, 3600));
+  };
   for (let i = 0; i < appids.length && !blocked; i += 5) {
     const batch = appids.slice(i, i + 5);
     await Promise.all(
@@ -35,7 +59,10 @@ export async function GET(request: NextRequest) {
           url.searchParams.set("steamid", steamId);
           url.searchParams.set("l", "koreana");
           const response = await fetchUpstream(url);
-          if (response.status === 429) {
+          // 429 is Steam slowing us down; 401 means the key itself was refused. Neither says
+          // anything about this game, so nothing is recorded and the client waits before more.
+          if (response.status === 429 || response.status === 401) {
+            noteRetryAfter(response);
             blocked = true;
             return;
           }
@@ -50,6 +77,7 @@ export async function GET(request: NextRequest) {
               const body = await response.json();
               if (body?.playerstats?.error === "Profile is not public") {
                 achievements[String(appid)] = null;
+                privateIds.push(appid);
                 return;
               }
             } catch {}
@@ -77,6 +105,7 @@ export async function GET(request: NextRequest) {
             achieved,
             total,
             percent: Math.round((achieved / total) * 100),
+            checkedOn,
           };
         } catch {
           // Timeout or network error - same as a 5xx: unknown, not "none". Left out.
@@ -85,5 +114,21 @@ export async function GET(request: NextRequest) {
     );
     if (i + 5 < appids.length && !blocked) await sleep(150);
   }
-  return NextResponse.json({ achievements, blocked });
+  if (privateIds.length && !envBlocked(request)) {
+    try {
+      await getRedis()?.hdel(
+        redisKeys.syncMap(steamId, "achievementMap"),
+        ...privateIds.map(String),
+      );
+    } catch {
+      // The record keeps the old value for now; the next check that sees it private tries again,
+      // and /api/sync stops serving it once it's ACHIEVEMENT_SERVE_DAYS old regardless.
+    }
+  }
+  return NextResponse.json({
+    achievements,
+    private: privateIds,
+    blocked,
+    ...(retryAfter ? { retryAfter } : {}),
+  });
 }

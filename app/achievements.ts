@@ -46,3 +46,24 @@ export function achievementOps(
     if (appid in current) ops.push({ map: "achievementMap", appid, op: "del" });
   return ops;
 }
+
+// How long a stored value stays readable by others (/api/sync GET) after Steam last confirmed it
+// public. Every device re-checks a game at least weekly (RECHECK_MS), so a value only goes this
+// stale when nobody has opened the account since - by then it may describe a game made private in
+// the meantime, so it's left out (not deleted, and not "no achievements": just not vouched for).
+// A value from before checkedOn existed has never been vouched for this way and is left out too.
+export const ACHIEVEMENT_SERVE_DAYS = 14;
+export function servableAchievements(
+  map: Record<number, unknown>,
+  today: number,
+): Record<number, unknown> {
+  const out: Record<number, unknown> = {};
+  for (const [appid, v] of Object.entries(map)) {
+    if (v === null) out[Number(appid)] = v;
+    else if (v && typeof v === "object") {
+      const c = (v as { checkedOn?: unknown }).checkedOn;
+      if (typeof c === "number" && today - c <= ACHIEVEMENT_SERVE_DAYS) out[Number(appid)] = v;
+    }
+  }
+  return out;
+}

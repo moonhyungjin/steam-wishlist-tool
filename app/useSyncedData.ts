@@ -318,8 +318,12 @@ export function useSyncedData(steamId: string) {
   // Only the entries that were just checked - merged into whatever is current, so a slow
   // background pass never puts back a map from before a pull or another update. Results equal to
   // what's stored make no op, so they cost no write here or on the server.
-  function updateAchievements(updates: Record<number, AchievementInfo | null>) {
-    const ops = achievementOps(achievementMapRef.current, updates);
+  // A game Steam answered as private loses what was stored for it, here and on the server.
+  function updateAchievements(
+    updates: Record<number, AchievementInfo | null>,
+    privateIds: number[] = [],
+  ) {
+    const ops = achievementOps(achievementMapRef.current, updates, privateIds);
     if (ops.length) change(ops);
   }
 
@@ -408,13 +412,17 @@ export function useSyncedData(steamId: string) {
           localStorage.setItem(mergedKey(id), "1");
         } catch {}
         const local = withoutTombstoned(currentMaps());
+        // Achievement results never go up from a local copy: one this device saved long ago may be
+        // for a game made private since, and Steam is where they come from anyway (the checks
+        // write fresh ones). Only the user's own data is caught up.
+        const upload = { ...local, achievementMap: {} };
         if (d.exists === false) {
-          if (canWrite) queue.enqueue(allEntriesAsOps(local));
+          if (canWrite) queue.enqueue(allEntriesAsOps(upload));
         } else {
           const server = emptyMaps();
           for (const map of SYNC_MAPS)
             if (d[map] && typeof d[map] === "object") server[map] = d[map];
-          const catchUp = !merged && canWrite ? missingEntriesAsOps(local, server) : [];
+          const catchUp = !merged && canWrite ? missingEntriesAsOps(upload, server) : [];
           const next = applyOps(server, [...catchUp, ...queue.opsSince(mark)]);
           for (const map of SYNC_MAPS) commit(map, next[map]);
           queue.enqueue(catchUp);
