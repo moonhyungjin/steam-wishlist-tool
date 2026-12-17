@@ -145,6 +145,7 @@ export default function Wishlist() {
     setLibFetchedOnce(false);
     setLibLoading(false);
     setLibError("");
+    setUnresolvedGames(new Set());
     for (const key of [WISHLIST_CACHE_KEY, LIBRARY_CACHE_KEY])
       try {
         if (JSON.parse(localStorage.getItem(key) ?? "null")?.steamId !== id)
@@ -184,6 +185,19 @@ export default function Wishlist() {
   const [libProgress, setLibProgress] = useState({ done: 0, total: 0 });
   const [libError, setLibError] = useState("");
   const [libFetchedOnce, setLibFetchedOnce] = useState(false);
+  // Games Steam was asked about and had no details for (delisted, tools, ...), so their rows say
+  // so instead of "loading" for good.
+  const [unresolvedGames, setUnresolvedGames] = useState<Set<number>>(() => new Set());
+  function noteUnresolved(list: Item[], loaded: Record<number, Game>) {
+    setUnresolvedGames((prev) => {
+      const next = new Set(prev);
+      for (const { appid } of list) {
+        if (loaded[appid]) next.delete(appid);
+        else next.add(appid);
+      }
+      return next;
+    });
+  }
 
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   // One panel at a time: opening another replaces it, and picking the open one again from the menu
@@ -617,21 +631,21 @@ export default function Wishlist() {
         (wl?.country ?? DEFAULT_COUNTRY) === savedCountry;
       if (wlCacheValid) {
         setWlItems(wl.items);
-        setWlProgress({ done: wl.items.length, total: wl.items.length });
-        if (wl.games) setWlGames(wl.games);
+        setWlGames(wl.games ?? {});
+        resumeMissingGames("wishlist", wl.steamId, wl.items, wl.games ?? {});
       }
       if (!savedId && !wl?.steamId && lib?.steamId) setSteamId(lib.steamId);
       const libCacheValid =
         lib?.version === CACHE_VERSION && Array.isArray(lib?.items) && lib?.steamId === restoredId;
       if (libCacheValid) {
         setLibItems(lib.items);
-        setLibProgress({ done: lib.items.length, total: lib.items.length });
-        if (lib.games)
-          setLibGames(
-            (lib.country ?? DEFAULT_COUNTRY) === savedCountry
-              ? lib.games
-              : stripRegionPrices(lib.games),
-          );
+        const libGamesCached: Record<number, Game> = lib.games
+          ? (lib.country ?? DEFAULT_COUNTRY) === savedCountry
+            ? lib.games
+            : stripRegionPrices(lib.games)
+          : {};
+        setLibGames(libGamesCached);
+        resumeMissingGames("library", lib.steamId, lib.items, libGamesCached);
       }
       hydrateFromStorage();
       // Item/game caches are already restored above; only the profile still needs a fresh fetch to
@@ -785,6 +799,45 @@ export default function Wishlist() {
         if (reportErrors && live()) setProfileLoading(false);
       });
   }
+  // A list restored from the cache whose game details were still coming in when it was saved (the
+  // page was closed mid-load) fetches just the missing ones, under its own load generation so an
+  // explicit load, an account switch or a region change retires it like any other load. Shows the
+  // real count meanwhile instead of claiming the list is complete.
+  async function resumeMissingGames(
+    kind: "wishlist" | "library",
+    id: string,
+    list: Item[],
+    cached: Record<number, Game>,
+  ) {
+    const setGames = kind === "wishlist" ? setWlGames : setLibGames;
+    const setProgress = kind === "wishlist" ? setWlProgress : setLibProgress;
+    const setLoading = kind === "wishlist" ? setWlLoading : setLibLoading;
+    const cacheKey = kind === "wishlist" ? WISHLIST_CACHE_KEY : LIBRARY_CACHE_KEY;
+    const present = (games: Record<number, Game>) => list.filter((x) => games[x.appid]).length;
+    setProgress({ done: present(cached), total: list.length });
+    if (present(cached) === list.length) return;
+    const live = beginLoad(kind, id);
+    setLoading(true);
+    try {
+      const loaded = await enrichGames(
+        list.map((x) => x.appid),
+        cached,
+        (cur) => {
+          if (!live()) return;
+          setGames(cur);
+          setProgress({ done: present(cur), total: list.length });
+          persistThrottled(cacheKey, id, list, cur);
+        },
+        false,
+        countryRef.current,
+      );
+      if (!live()) return;
+      persistTo(cacheKey, id, list, loaded);
+      noteUnresolved(list, loaded);
+    } finally {
+      if (live()) setLoading(false);
+    }
+  }
   // Zero-arg on purpose: this is passed straight to onClick handlers, which would otherwise hand
   // the click event in as `gamesOverride`. Region changes call loadWishlistWith directly instead.
   function loadWishlist() {
@@ -842,6 +895,7 @@ export default function Wishlist() {
       );
       if (!live()) return;
       persistTo(WISHLIST_CACHE_KEY, id, list, loaded);
+      noteUnresolved(list, loaded);
       markRefreshed("wishlist");
       const mergeLater = (cur: Record<number, Game>) => {
         if (!live()) return;
@@ -929,6 +983,7 @@ export default function Wishlist() {
       );
       if (!live()) return;
       persistTo(LIBRARY_CACHE_KEY, id, list, loaded);
+      noteUnresolved(list, loaded);
       markRefreshed("library");
       // Library doesn't show or sort by metacritic/review anywhere, so there's nothing to spend
       // that rate-limited endpoint's budget on here - only the wishlist view enriches it.
@@ -1129,6 +1184,7 @@ export default function Wishlist() {
                 achievementMap,
                 checkingAchievements,
                 onCheckAchievement: checkOneAchievement,
+                unresolvedGames,
                 rowHeight: isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT,
                 manualPlatform,
                 onRemoveManual: removeManualGame,

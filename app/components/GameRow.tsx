@@ -50,6 +50,7 @@ export function GameRow({
   achievementMap,
   checkingAchievements,
   onCheckAchievement,
+  unresolvedGames,
   rowHeight,
   manualPlatform,
   onRemoveManual,
@@ -73,6 +74,8 @@ export function GameRow({
   achievementMap: Record<number, AchievementInfo | null>;
   checkingAchievements: Set<number>;
   onCheckAchievement: (appid: number) => void;
+  // Asked of Steam and not found (delisted, tools, ...) - as opposed to still on its way.
+  unresolvedGames: Set<number>;
   rowHeight: number;
   manualPlatform: Record<number, ManualPlatform>;
   steamId: string;
@@ -263,7 +266,15 @@ export function GameRow({
             </span>
           )}
         </div>
-        <p className="meta">{g?.genres.slice(0, 3).join(" · ") || "게임 정보 불러오는 중"}</p>
+        {/* A loaded game with no genres just has none to show; only a game whose details haven't
+            arrived says it's loading, until Steam has been asked and had nothing. */}
+        <p className="meta">
+          {g
+            ? g.genres.slice(0, 3).join(" · ")
+            : unresolvedGames.has(item.appid)
+              ? "게임 정보를 찾지 못했어요"
+              : "게임 정보 불러오는 중"}
+        </p>
         <div className="badges">
           {manual ? (
             editingPlaytime ? (
