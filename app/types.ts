@@ -1,4 +1,11 @@
-export type Item = { appid: number; playtimeMinutes?: number; lastPlayedTimestamp?: number | null };
+// achievementStats: Steam's has_community_visible_stats for an owned game (library only) - false
+// almost always means no achievements. Only ever used to order achievement checks, never to skip.
+export type Item = {
+  appid: number;
+  playtimeMinutes?: number;
+  lastPlayedTimestamp?: number | null;
+  achievementStats?: boolean;
+};
 export type View = "wishlist" | "library";
 // The panels the toolbar's ⋯ menu opens above the list - at most one at a time.
 export type ToolbarPanel = "manual" | "country" | "sync" | "myPolls";
@@ -40,6 +47,10 @@ export type Game = {
   // apart from base games directly) - /api/games (the store-page lookup used for owned/wishlist
   // games) has no reliable way to tell, so it always reports false there.
   isDlc: boolean;
+  // Whether the store lists "Steam 도전 과제" (feature category 22); undefined = not known (older
+  // cache, or no category data). It misses some games that do have achievements, so like
+  // Item.achievementStats it only orders achievement checks.
+  achievementsCategory?: boolean;
   // Steam's own all-time low, via ITAD (storelow, shops=61) - undefined means "not checked
   // yet", null means "checked, ITAD has no price history for this game" (see enrichLowestPrice).
   lowestPrice?: LowestPrice | null;

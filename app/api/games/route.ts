@@ -47,6 +47,7 @@ export async function GET(request: NextRequest) {
       // game's top few community tags are all flavor/aesthetic ones instead.
       include_tag_count: 15,
       include_supported_languages: true,
+      include_categories: true,
     },
   });
   const url = `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(inputJson)}`;
@@ -158,6 +159,10 @@ export async function GET(request: NextRequest) {
       // which gets an explicit "dlc" type straight from Steam's public search) - always false
       // here; real detection only happens at the point a DLC search result gets added.
       isDlc: false,
+      // Feature category 22 is "Steam 도전 과제" (Steam Achievements).
+      achievementsCategory: item.categories
+        ? (item.categories.feature_categoryids ?? []).includes(22)
+        : undefined,
     };
   }
   return NextResponse.json({ games: result });

@@ -14,7 +14,9 @@ export async function GET(request: NextRequest) {
   const url = new URL("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/");
   url.searchParams.set("key", key);
   url.searchParams.set("steamid", steamId);
-  url.searchParams.set("include_appinfo", "false");
+  // appinfo is what carries has_community_visible_stats (it also adds names and icons, which are
+  // dropped below - the store lookup supplies those).
+  url.searchParams.set("include_appinfo", "true");
   url.searchParams.set("include_played_free_games", "true");
   try {
     const response = await fetchUpstream(url, { headers: { Accept: "application/json" } });
@@ -43,6 +45,7 @@ export async function GET(request: NextRequest) {
         // date via any public API, but this comes back on every GetOwnedGames item for free, so it
         // stands in as the closest thing to a "recency" sort library data actually supports.
         lastPlayedTimestamp: g.rtime_last_played ? g.rtime_last_played * 1000 : null,
+        achievementStats: g.has_community_visible_stats === true,
       }));
     return NextResponse.json({ count: items.length, items });
   } catch (error) {
