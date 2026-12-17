@@ -115,8 +115,11 @@ describe("achievementOps", () => {
 const NOW = 1_800_000_000_000;
 const today = Math.floor(NOW / DAY_MS);
 const SID = "76561198000000000";
-// Whether today is this game's weekly re-check day (see recheckSlot).
-const onSlot = (appid: number, day = today) => day % 7 === recheckSlot(SID, appid);
+// Whether this game's weekly slot day has come round after day `last`, up to today.
+const slotSince = (appid: number, last: number) =>
+  Array.from({ length: today - last }, (_, i) => last + 1 + i).some(
+    (d) => d % 7 === recheckSlot(SID, appid),
+  );
 const plan = (over: Partial<Parameters<typeof planAchievementChecks>[0]>) =>
   planAchievementChecks({
     steamId: SID,
@@ -180,8 +183,8 @@ describe("planAchievementChecks", () => {
       5: { ...check(6, "private"), ...old },
       6: { ...check(7, "private"), ...old },
     };
-    // 6 days old: due only if today is its slot day; 7 days: always.
-    const expected = [2, 4, 6, ...[1, 5].filter((a) => onSlot(a))].sort();
+    // 6 days old: due only if its slot day came round since; 7 days: always.
+    const expected = [2, 4, 6, ...[1, 5].filter((a) => slotSince(a, today - 6))].sort();
     expect(plan({ items, checks }).sort()).toEqual(expected);
   });
   it("spreads re-checks over the week by a fixed per-game slot, never more than 7 days apart", () => {
@@ -212,6 +215,34 @@ describe("planAchievementChecks", () => {
     for (const n of perDay) (expect(n).toBeGreaterThan(60), expect(n).toBeLessThan(140));
     expect(maxGap).toBeLessThanOrEqual(7);
   });
+  it("a visitor every few days gets a share at each visit, not a pile every week", () => {
+    const appids = Array.from({ length: 700 }, (_, i) => i + 1);
+    const items = appids.map((a) => item(a, 50, 400));
+    const old = { played: NOW - 400 * DAY_MS, pt: 50 };
+    let checks: AchievementChecks = Object.fromEntries(
+      appids.map((a) => [a, { ...check(0, "ok"), ...old, at: today * DAY_MS }]),
+    );
+    const lastAt = new Map(appids.map((a) => [a, today]));
+    for (let d = 3; d <= 30; d += 3) {
+      const now = (today + d) * DAY_MS + 3_600_000;
+      const due = plan({ items, checks, now });
+      expect(due.length).toBeLessThan(400); // about 3/7 of 700, never the whole library
+      for (const a of due) {
+        expect(today + d - lastAt.get(a)!).toBeLessThanOrEqual(9);
+        lastAt.set(a, today + d);
+        checks = { ...checks, [a]: { ...checks[a], at: now } };
+      }
+    }
+  });
+  it("counts another device's later check of the same answer, so devices don't double up", () => {
+    const items = [item(1, 50, 400)];
+    const old = { played: NOW - 400 * DAY_MS, pt: 50 };
+    const checks: AchievementChecks = { 1: { ...check(7, "ok"), ...old } };
+    const v = { achieved: 1, total: 2, percent: 50 };
+    // This device: 7 days ago. The other device: today - nothing due here.
+    expect(plan({ items, checks, map: { 1: { ...v, checkedOn: today } } })).toEqual([]);
+    expect(plan({ items, checks, map: { 1: { ...v, checkedOn: today - 7 } } })).toEqual([1]);
+  });
   it("gives a game the same slot on every device, and a different one per account", () => {
     expect(recheckSlot(SID, 570)).toBe(recheckSlot(SID, 570));
     const slots = new Set(Array.from({ length: 50 }, (_, i) => recheckSlot(SID, i + 1)));
@@ -224,7 +255,9 @@ describe("planAchievementChecks", () => {
     const map = Object.fromEntries(
       items.map((i) => [i.appid, { achieved: 1, total: 2, percent: 50, checkedOn: today - 3 }]),
     );
-    expect(plan({ items, map }).sort()).toEqual(items.map((i) => i.appid).filter((a) => onSlot(a)));
+    expect(plan({ items, map }).sort()).toEqual(
+      items.map((i) => i.appid).filter((a) => slotSince(a, today - 3)),
+    );
     const week = Object.fromEntries(
       items.map((i) => [i.appid, { achieved: 1, total: 2, percent: 50, checkedOn: today - 7 }]),
     );

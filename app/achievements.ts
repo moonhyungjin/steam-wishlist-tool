@@ -114,11 +114,12 @@ export const RECHECK_MS: Record<Exclude<AchievementCheckState, "failed">, number
   private: 7 * DAY_MS,
 };
 // Each game's weekly slot: the day of the week (UTC day number mod 7) it's re-checked on, fixed per
-// account and game - the same on every device and every reload. A game whose answer is at least a
-// day old is asked again on its slot day, and in any case once its answer is 7 days old. Right
-// after a first full load every game is due within 1-7 days instead of all on day 7; from then on
-// its checks fall on its slot day, exactly 7 days apart. So a daily visitor's re-checks spread
-// over the week, and no game goes longer than 7 days between checks.
+// account and game - the same on every device and every reload. A game is asked again once its
+// slot day has come round since its last check (or, at the latest, once that check is 7 days old).
+// Right after a first full load every game is due within 1-7 days instead of all on day 7; from
+// then on its checks fall on its slot day, 7 days apart. A daily visitor's re-checks spread over
+// the week, one coming every few days gets its share at each visit, and no game goes longer than
+// 7 days between checks (visits allowing).
 export const RECHECK_SLOTS = 7;
 export function recheckSlot(steamId: string, appid: number): number {
   let h = 0x811c9dc5;
@@ -127,10 +128,10 @@ export function recheckSlot(steamId: string, appid: number): number {
 }
 // Whether an ok/private answer given on day `last` is due again today.
 function weeklyDue(steamId: string, appid: number, last: number, today: number): boolean {
-  const age = today - last;
-  return (
-    age >= RECHECK_SLOTS || (age >= 1 && today % RECHECK_SLOTS === recheckSlot(steamId, appid))
-  );
+  if (today - last >= RECHECK_SLOTS) return true;
+  const since =
+    (((today - recheckSlot(steamId, appid)) % RECHECK_SLOTS) + RECHECK_SLOTS) % RECHECK_SLOTS;
+  return today - since > last;
 }
 
 // After the 1st, 2nd, 3rd... failure in a row (network, Steam 5xx), the next automatic try.
@@ -200,7 +201,13 @@ export function planAchievementChecks(p: PlanInput): number[] {
         if (p.includeUnplayed || p.now >= check.at + wait) tier = 2;
       } else if (check.s === "none") {
         if (p.now - check.at >= RECHECK_MS.none) tier = 3;
-      } else if (weeklyDue(p.steamId, appid, dayNumber(check.at), today)) tier = 3;
+      } else {
+        // Another device's later check of the same answer counts too (its day is in the synced
+        // value), so devices don't each re-check every game every week.
+        const theirs = check.s === "ok" && value ? value.checkedOn : undefined;
+        const last = Math.max(dayNumber(check.at), theirs ?? -Infinity);
+        if (weeklyDue(p.steamId, appid, last, today)) tier = 3;
+      }
     } else if (value === null) {
       if (hasPlay) tier = 4;
     } else if (value !== undefined) {
