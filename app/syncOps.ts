@@ -32,8 +32,8 @@ export type SyncOp =
   | ({ map: SyncMapName; appid: number; op: "set"; value: unknown } & OpBase)
   | ({ map: SyncMapName; appid: number; op: "del" } & OpBase);
 
-// Big enough for one achievement chunk (ACHIEVEMENT_CHUNK = 100) plus a first-sync upload in a few
-// requests; the client batches to MAX_OPS_PER_REQUEST.
+// Big enough for a batch of achievement results plus a first-sync upload in a few requests; the
+// client batches to MAX_OPS_PER_REQUEST.
 export const MAX_OPS_PER_REQUEST = 200;
 const MAX_MANUAL_GAME_BYTES = 20_000;
 

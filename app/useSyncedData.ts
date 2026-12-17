@@ -379,12 +379,13 @@ export function useSyncedData(steamId: string) {
   //   device may hold the only copy). This can bring back something deleted on another device
   //   under the old code - visible, and fixable by deleting it again, unlike silent loss.
   // A device another browser owns (linked: false) uploads neither; it just shows the owner's data.
-  function syncFromServer(id: string) {
+  // Resolves once the pull has landed (or failed) - callers that only want it started ignore it.
+  function syncFromServer(id: string): Promise<void> {
     const queue = queueFor(id);
     const mark = queue.mark();
     const token = getSyncToken(id);
     lastPullAtRef.current = Date.now();
-    fetch(`/api/sync?steamid=${encodeURIComponent(id)}`, {
+    return fetch(`/api/sync?steamid=${encodeURIComponent(id)}`, {
       headers: token ? { "x-sync-token": token } : undefined,
     })
       .then(async (r) => {
@@ -441,6 +442,14 @@ export function useSyncedData(steamId: string) {
         void queue.flush();
       })
       .catch(() => {});
+  }
+  // Results another tab of this browser already got from Steam (and queued for the server itself),
+  // shown here too without sending them again - see adoptFromChecks.
+  function adoptAchievements(set: Record<number, AchievementInfo | null>, remove: number[]) {
+    if (!Object.keys(set).length && !remove.length) return;
+    const next = { ...achievementMapRef.current, ...set };
+    for (const appid of remove) delete next[appid];
+    commit("achievementMap", next);
   }
   function applyHeldChanges() {
     const id = activeSyncIdRef.current;
@@ -618,6 +627,7 @@ export function useSyncedData(steamId: string) {
     resetPerAccountStateIfIdChanged,
     syncFromServer,
     updateAchievements,
+    adoptAchievements,
     // The map as of right now (refs are committed inline), for async passes started from a stale
     // render - e.g. a load kicked off right after an account switch or a server pull.
     currentAchievements: () => achievementMapRef.current,

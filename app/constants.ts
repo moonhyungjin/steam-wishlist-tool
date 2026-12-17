@@ -54,17 +54,6 @@ export const RATING_STORAGE_KEY = "library:rating";
 export const STAR_VALUES: StarRating[] = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 export const STAR_STORAGE_KEY = "library:stars";
 export const ACHIEVEMENT_STORAGE_KEY = "library:achievements";
-// /api/achievements caps at 100 appids/request now (raised from 40) - this only cuts down on
-// round trips to *our own* server, not the actual pace against Steam's fragile per-game endpoint:
-// the route still processes 5 at a time with a 150ms gap between batches regardless of how many
-// appids arrive in one request, and Steam's own per-session rate limit (roughly ~160 total calls
-// before it starts blocking) is unaffected by how we group requests into it either way. So this
-// helps a library recover from a wiped achievementMap slightly faster (fewer HTTP round trips),
-// but doesn't raise the ceiling on how much gets checked before Steam cuts the session off.
-export const ACHIEVEMENT_CHUNK = 100;
-// How many of the most-recently-played games get force-refreshed on "새로고침" - see the call
-// site in loadLibrary for why the rest only fill gaps instead of a full re-check.
-export const ACHIEVEMENT_REFRESH_RECENT_COUNT = 20;
 export const CHUNK = 200;
 // /api/metacritic caps at 200 appids/request; a batch this size is fine now that it's cached
 // server-side (most of a chunk resolves from cache instantly - only genuine cache misses hit the

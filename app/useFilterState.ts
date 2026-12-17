@@ -71,8 +71,8 @@ export function useFilterState() {
   function toggleStatusFilter(s: PlayStatus | "none") {
     setStatusFilter((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]));
   }
-  // Kept as an array (rather than a single value) to stay compatible with prioritizeAchievementOrder's
-  // generic filters.ratingFilter shape below - toggleRatingFilter just never lets it hold more than
+  // Kept as an array (rather than a single value), the same shape as the other filters -
+  // toggleRatingFilter just never lets it hold more than
   // one entry, since "추천" and "비추천" are mutually exclusive states on any one game, not
   // independently combinable checkboxes like status/star/platform are.
   const [ratingFilter, setRatingFilter] = useState<(Rating | "none")[]>([]);

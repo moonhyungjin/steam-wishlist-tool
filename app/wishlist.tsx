@@ -7,7 +7,6 @@ import {
   lowestPriceStatus,
   genreLevelInfo,
   sortItems,
-  prioritizeAchievementOrder,
   mergeGamesInto,
   stripRegionPrices,
   countBy,
@@ -18,7 +17,6 @@ import {
 } from "./gameLogic";
 import {
   STAR_VALUES,
-  ACHIEVEMENT_REFRESH_RECENT_COUNT,
   WISHLIST_CACHE_KEY,
   LIBRARY_CACHE_KEY,
   STEAM_ID_STORAGE_KEY,
@@ -28,6 +26,7 @@ import {
   MOBILE_ROW_HEIGHT,
   CARD_MIN_WIDTH,
   CARD_NARROW_BREAKPOINT,
+  sleep,
   CARD_ROW_HEIGHT,
   isSteamId64,
 } from "./constants";
@@ -62,7 +61,26 @@ import {
 } from "./steamLink";
 import { MyPollsPanel } from "./components/MyPollsPanel";
 import { ManualAddPanel } from "./components/ManualAddPanel";
-import { enrichGames, enrichMetacritic, enrichLowestPrice, enrichAchievements } from "./enrich";
+import { enrichGames, enrichMetacritic, enrichLowestPrice } from "./enrich";
+import {
+  ACHIEVEMENT_CHECKS_KEY,
+  adoptFromChecks,
+  checksAfter,
+  loadAchievementChecks,
+  planAchievementChecks,
+  saveAchievementChecks,
+  type AchievementBatch,
+  type AchievementChecks,
+} from "./achievements";
+import {
+  answerToBatch,
+  runAchievementChecks,
+  type AchievementRunStatus,
+} from "./achievementRunner";
+// How long an achievement pass waits for the first pull of synced data before starting anyway -
+// another device's results it brings in don't need asking again, but a slow server mustn't hold
+// the checks up for long.
+const SYNC_WAIT_MS = 3000;
 export default function Wishlist() {
   const [view, setView] = useState<View>("wishlist");
   // Shared across both tabs - one Steam account, viewed two ways.
@@ -96,6 +114,7 @@ export default function Wishlist() {
     resetPerAccountStateIfIdChanged,
     syncFromServer,
     updateAchievements,
+    adoptAchievements,
     currentAchievements,
     activeSyncIdRef,
   } = useSyncedData(steamId);
@@ -146,7 +165,12 @@ export default function Wishlist() {
     setLibLoading(false);
     setLibError("");
     setUnresolvedGames(new Set());
-    for (const key of [WISHLIST_CACHE_KEY, LIBRARY_CACHE_KEY])
+    setCheckingAchievements(new Set());
+    setQueuedAchievements(new Set());
+    setAchievementChecks({});
+    setAchievementRun(null);
+    includeUnplayedRef.current = false;
+    for (const key of [WISHLIST_CACHE_KEY, LIBRARY_CACHE_KEY, ACHIEVEMENT_CHECKS_KEY])
       try {
         if (JSON.parse(localStorage.getItem(key) ?? "null")?.steamId !== id)
           localStorage.removeItem(key);
@@ -382,18 +406,99 @@ export default function Wishlist() {
     }
     return counts;
   }, [wlItems, wlGames]);
+  // Achievements are checked by a background pass over the library (app/achievementRunner.ts):
+  // the games being asked right now, the rest of what's due, this device's record of past checks
+  // (for rows Steam answered private or that failed) and the pass's progress, for the toolbar.
   const [checkingAchievements, setCheckingAchievements] = useState<Set<number>>(() => new Set());
-  // Lets a single row jump the queue instead of waiting for its turn in the slow background pass.
-  async function checkOneAchievement(appid: number) {
+  const [queuedAchievements, setQueuedAchievements] = useState<Set<number>>(() => new Set());
+  const [achievementChecks, setAchievementChecks] = useState<AchievementChecks>({});
+  const [achievementRun, setAchievementRun] = useState<AchievementRunStatus | null>(null);
+  // "미확인 업적 불러오기": never-played games join the pass too, until the account changes.
+  const includeUnplayedRef = useRef(false);
+  // The pass reads these between requests, long after the render that started it.
+  const libItemsRef = useRef(libItems);
+  const libGamesRef = useRef(libGames);
+  const visibleLibRef = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    libItemsRef.current = libItems;
+    libGamesRef.current = libGames;
+  });
+  function recordAchievementBatch(id: string, batch: AchievementBatch) {
     // The account whose maps are on screen - not the id field, which may hold an unloaded edit.
+    if (activeSyncIdRef.current !== id) return;
+    const items = new Map(libItemsRef.current.map((x) => [x.appid, x]));
+    const next = checksAfter(loadAchievementChecks(id), batch, items, Date.now());
+    saveAchievementChecks(id, next);
+    setAchievementChecks(next);
+    const updates = { ...batch.ok, ...Object.fromEntries(batch.none.map((a) => [a, null])) };
+    updateAchievements(updates, batch.private);
+  }
+  function planAchievements(id: string, attempted: Set<number>): number[] {
+    const categories = Object.fromEntries(
+      Object.entries(libGamesRef.current).map(([a, g]) => [a, g.achievementsCategory]),
+    );
+    const targets = planAchievementChecks({
+      items: libItemsRef.current,
+      map: currentAchievements(),
+      checks: loadAchievementChecks(id),
+      categories,
+      visible: visibleLibRef.current,
+      now: Date.now(),
+      includeUnplayed: includeUnplayedRef.current,
+    }).filter((a) => !attempted.has(a));
+    setQueuedAchievements(new Set(targets));
+    return targets;
+  }
+  // Shows what another tab of this browser already found (see adoptFromChecks).
+  function adoptOtherTabsAchievements(id: string) {
+    if (activeSyncIdRef.current !== id) return;
+    const checks = loadAchievementChecks(id);
+    setAchievementChecks(checks);
+    const { set, remove } = adoptFromChecks(currentAchievements(), checks, Date.now());
+    adoptAchievements(set, remove);
+  }
+  // Starts a pass over what's due for this account's library - or, if one is already running
+  // (here or in another tab), queues behind it and then finds only what's still left.
+  function startAchievementChecks(id: string, live: () => boolean) {
+    adoptOtherTabsAchievements(id);
+    void runAchievementChecks({
+      steamId: id,
+      live,
+      plan: (attempted) => (live() ? planAchievements(id, attempted) : []),
+      record: (batch) => {
+        if (live()) recordAchievementBatch(id, batch);
+      },
+      onStatus: (status) => {
+        if (!live()) return;
+        setAchievementRun(status);
+        if (!status) setQueuedAchievements(new Set());
+      },
+      onChecking: (appids) => {
+        if (live()) setCheckingAchievements(new Set(appids));
+      },
+    }).catch(() => {});
+  }
+  // "미확인 업적 불러오기" in the ⋯ menu.
+  function checkAllUncheckedAchievements() {
+    const id = activeSyncIdRef.current;
+    if (!id || !libItems.length) return;
+    includeUnplayedRef.current = true;
+    startAchievementChecks(id, libraryLive(id));
+  }
+  // A row's own retry (one that failed): that game alone, right away, outside the pass.
+  async function checkOneAchievement(appid: number) {
     const id = activeSyncIdRef.current;
     if (checkingAchievements.has(appid) || !id) return;
     setCheckingAchievements((prev) => new Set(prev).add(appid));
     try {
-      await enrichAchievements([appid], id, {}, (updates, privateIds) => {
-        if (activeSyncIdRef.current === id) updateAchievements(updates, privateIds);
-      });
+      const r = await fetch(`/api/achievements?steamid=${encodeURIComponent(id)}&appids=${appid}`);
+      const d = r.ok ? await r.json() : null;
+      recordAchievementBatch(
+        id,
+        d ? answerToBatch([appid], d) : { ok: {}, none: [], private: [], failed: [appid] },
+      );
     } catch {
+      recordAchievementBatch(id, { ok: {}, none: [], private: [], failed: [appid] });
     } finally {
       setCheckingAchievements((prev) => {
         const next = new Set(prev);
@@ -551,6 +656,34 @@ export default function Wishlist() {
     platformFilter,
     manualPlatform,
   ]);
+  useEffect(() => {
+    visibleLibRef.current =
+      view === "library" ? new Set(filteredItems.map((x) => x.appid)) : new Set();
+  }, [view, filteredItems]);
+  // Another tab's results show here as they come (it sends them to the server itself), and a pass
+  // that gave up while offline starts again when the connection is back.
+  const adoptRef = useRef(adoptOtherTabsAchievements);
+  const resumeRef = useRef((id: string) => startAchievementChecks(id, libraryLive(id)));
+  useEffect(() => {
+    adoptRef.current = adoptOtherTabsAchievements;
+    resumeRef.current = (id: string) => startAchievementChecks(id, libraryLive(id));
+  });
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      const id = activeSyncIdRef.current;
+      if (id && e.key === ACHIEVEMENT_CHECKS_KEY) adoptRef.current(id);
+    }
+    function onOnline() {
+      const id = activeSyncIdRef.current;
+      if (id && libItemsRef.current.length) resumeRef.current(id);
+    }
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [activeSyncIdRef]);
   const sortedItems = useMemo(
     () => sortItems(filteredItems, games, sortKey, achievementMap, genreTasteMap),
     [filteredItems, games, sortKey, achievementMap, genreTasteMap],
@@ -667,7 +800,14 @@ export default function Wishlist() {
         fetchProfile(restoredId, () => activeSyncIdRef.current === restoredId, false);
         // Pulls in whatever another device already synced, on top of the localStorage restore
         // above - lets status/rating/achievements show up here without re-fetching the library.
-        syncFromServer(restoredId);
+        const pulled = syncFromServer(restoredId);
+        // A restored library picks up its achievement checks where the last visit left them.
+        if (libCacheValid) {
+          const live = libraryLive(restoredId);
+          void Promise.race([pulled, sleep(SYNC_WAIT_MS)]).then(() => {
+            if (live()) startAchievementChecks(restoredId, live);
+          });
+        }
       }
     } catch {}
     // Intentionally mount-only (see comment above the effect) - syncFromServer itself is
@@ -773,6 +913,14 @@ export default function Wishlist() {
     } else g[kind]++;
     const mine = g[kind];
     return () => loadGen.current[kind] === mine && loadGen.current.id === id;
+  }
+  // The library's current generation for this account, without starting a new one - for work that
+  // joins whatever load is current (a pass started from the menu, the browser coming back online)
+  // rather than replacing it. Begins one if this account has none yet (a cache restored at mount).
+  function libraryLive(id: string): () => boolean {
+    if (loadGen.current.id !== id) return beginLoad("library", id);
+    const mine = loadGen.current.library;
+    return () => loadGen.current.library === mine && loadGen.current.id === id;
   }
   // The profile card is a nice-to-have: fire-and-forget, never something a load waits on.
   function fetchProfile(id: string, live: () => boolean, reportErrors: boolean) {
@@ -941,7 +1089,7 @@ export default function Wishlist() {
     } catch {}
     const live = beginLoad("library", id);
     fetchProfile(id, live, true);
-    syncFromServer(id);
+    const pulled = syncFromServer(id);
     setLibLoading(true);
     setLibError("");
     try {
@@ -976,6 +1124,11 @@ export default function Wishlist() {
       setLibGames(existing);
       setLibProgress({ done: Object.keys(existing).length, total: list.length });
       persistTo(LIBRARY_CACHE_KEY, id, list, existing);
+      // Achievements start now, alongside the game details below - after the first pull (or a few
+      // seconds of waiting for it), so results another device already has aren't asked again.
+      void Promise.race([pulled, sleep(SYNC_WAIT_MS)]).then(() => {
+        if (live()) startAchievementChecks(id, live);
+      });
       const appids = list.map((x) => x.appid);
       const loaded = await enrichGames(
         appids,
@@ -993,42 +1146,6 @@ export default function Wishlist() {
       persistTo(LIBRARY_CACHE_KEY, id, list, loaded);
       noteUnresolved(list, loaded);
       markRefreshed("library");
-      // Library doesn't show or sort by metacritic/review anywhere, so there's nothing to spend
-      // that rate-limited endpoint's budget on here - only the wishlist view enriches it.
-      const achievementOrder = prioritizeAchievementOrder(list, loaded, sortKey, {
-        nameQuery,
-        genreFilter,
-        statusFilter,
-        ratingFilter,
-        starFilter,
-        platformFilter,
-        excludeDemo,
-        excludeFree,
-        statusMap,
-        ratingMap,
-        starMap,
-        manualPlatform,
-      });
-      // Force-refresh only the most-recently-played games - achievement % can't have moved for
-      // one that hasn't been played since the last check, so re-checking the whole library on
-      // every "새로고침" would burn ~1 Steam API call per game (no batch endpoint for this) for
-      // almost entirely unchanged data. Everything else still gets filled in if it's never been
-      // checked at all.
-      const recentIds = new Set(
-        [...list]
-          .sort((a, b) => (b.lastPlayedTimestamp ?? 0) - (a.lastPlayedTimestamp ?? 0))
-          .slice(0, ACHIEVEMENT_REFRESH_RECENT_COUNT)
-          .map((x) => x.appid),
-      );
-      enrichAchievements(
-        achievementOrder,
-        id,
-        currentAchievements(),
-        (updates, privateIds) => {
-          if (live()) updateAchievements(updates, privateIds);
-        },
-        recentIds,
-      ).catch(() => {});
     } catch (e) {
       if (live()) setLibError(e instanceof Error ? e.message : "알 수 없는 오류");
     } finally {
@@ -1082,6 +1199,9 @@ export default function Wishlist() {
       />
       <main className="mainArea">
         <Toolbar
+          achievementRun={achievementRun}
+          canCheckAchievements={libItems.length > 0}
+          checkAllAchievements={checkAllUncheckedAchievements}
           filters={filters}
           country={country}
           filteredItems={filteredItems}
@@ -1191,6 +1311,8 @@ export default function Wishlist() {
                 onSetStar: setGameStar,
                 achievementMap,
                 checkingAchievements,
+                queuedAchievements,
+                achievementChecks,
                 onCheckAchievement: checkOneAchievement,
                 unresolvedGames,
                 rowHeight: isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT,
