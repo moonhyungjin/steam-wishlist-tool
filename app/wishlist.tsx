@@ -438,6 +438,7 @@ export default function Wishlist() {
       Object.entries(libGamesRef.current).map(([a, g]) => [a, g.achievementsCategory]),
     );
     const targets = planAchievementChecks({
+      steamId: id,
       items: libItemsRef.current,
       map: currentAchievements(),
       checks: loadAchievementChecks(id),
