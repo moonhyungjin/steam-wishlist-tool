@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="15%" r="85%">
+      <stop offset="0%" stop-color="#223a54" />
+      <stop offset="60%" stop-color="#121d2a" />
+      <stop offset="100%" stop-color="#0b121a" />
+    </radialGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#66c0f4" stop-opacity="0.48" />
+      <stop offset="100%" stop-color="#1b6d9b" stop-opacity="0.16" />
+    </linearGradient>
+    <linearGradient id="wBlue" x1="12%" y1="15%" x2="80%" y2="85%">
+      <stop offset="0%" stop-color="#8cd8ff" />
+      <stop offset="55%" stop-color="#58b9f0" />
+      <stop offset="100%" stop-color="#1f79ad" />
+    </linearGradient>
+    <linearGradient id="wGold" x1="25%" y1="100%" x2="75%" y2="0%">
+      <stop offset="0%" stop-color="#e3a826" />
+      <stop offset="55%" stop-color="#f7d36f" />
+      <stop offset="100%" stop-color="#fff2bd" />
+    </linearGradient>
+    <filter id="softShadow" filterUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#050a0f" flood-opacity="0.55" />
+    </filter>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)" stroke="url(#rim)" stroke-width="1.5" />
+  <path
+    d="M12.5 19.5 L21.5 45 L32 23.5 L42.5 45"
+    fill="none"
+    stroke="url(#wBlue)"
+    stroke-width="8.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    filter="url(#softShadow)"
+  />
+  <path
+    d="M42.5 45 L51.5 19.5"
+    fill="none"
+    stroke="url(#wGold)"
+    stroke-width="8.5"
+    stroke-linecap="round"
+    filter="url(#softShadow)"
+  />
+</svg>
