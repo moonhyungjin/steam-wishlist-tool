@@ -47,6 +47,22 @@ export function achievementOps(
   return ops;
 }
 
+// A well-formed stored value: null ("no achievements"), or whole counts with achieved <= total and
+// a percent in 0-100. checkedOn, when present, is a whole UTC day no later than today (the server
+// stamps it at check time, so a later day can only be made up). A value without checkedOn is still
+// well-formed - it's what versions before checkedOn wrote, and what their open tabs still send.
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+export function validAchievementValue(v: unknown, today: number): boolean {
+  if (v === null) return true;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const { achieved, total, percent, checkedOn } = v as Record<string, unknown>;
+  if (!isCount(achieved) || !isCount(total) || achieved > total) return false;
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100)
+    return false;
+  if (checkedOn !== undefined && (!isCount(checkedOn) || checkedOn > today)) return false;
+  return true;
+}
+
 // How long a stored value stays readable by others (/api/sync GET) after Steam last confirmed it
 // public. Every device re-checks a game at least weekly (RECHECK_MS), so a value only goes this
 // stale when nobody has opened the account since - by then it may describe a game made private in
@@ -59,10 +75,12 @@ export function servableAchievements(
 ): Record<number, unknown> {
   const out: Record<number, unknown> = {};
   for (const [appid, v] of Object.entries(map)) {
+    // Anything malformed stays stored (never deleted from here) but isn't served.
+    if (!validAchievementValue(v, today)) continue;
     if (v === null) out[Number(appid)] = v;
-    else if (v && typeof v === "object") {
-      const c = (v as { checkedOn?: unknown }).checkedOn;
-      if (typeof c === "number" && today - c <= ACHIEVEMENT_SERVE_DAYS) out[Number(appid)] = v;
+    else {
+      const c = (v as { checkedOn?: number }).checkedOn;
+      if (c !== undefined && today - c <= ACHIEVEMENT_SERVE_DAYS) out[Number(appid)] = v;
     }
   }
   return out;

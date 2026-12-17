@@ -6,9 +6,11 @@ import {
   checksAfter,
   planAchievementChecks,
   servableAchievements,
+  validAchievementValue,
   type AchievementChecks,
 } from "../app/achievements";
 import { answerToBatch } from "../app/achievementRunner";
+import { parseOp } from "../app/syncOps";
 
 describe("servableAchievements", () => {
   it("keeps null and recently confirmed values, drops stale and undated ones", () => {
@@ -16,6 +18,63 @@ describe("servableAchievements", () => {
     expect(
       servableAchievements({ 1: at(100), 2: at(86), 3: at(85), 4: at(), 5: null }, 100),
     ).toEqual({ 1: at(100), 2: at(86), 5: null });
+  });
+
+  it("serves nothing malformed or dated in the future, and deletes nothing", () => {
+    const ok = { achieved: 1, total: 2, percent: 50, checkedOn: 100 };
+    const stored = {
+      1: ok,
+      2: { ...ok, checkedOn: 101 }, // tomorrow
+      3: { ...ok, checkedOn: 1e9 }, // far future - would never age out
+      4: { ...ok, checkedOn: 99.5 },
+      5: { ...ok, checkedOn: "100" },
+      6: { ...ok, achieved: 3 }, // more than total
+      7: { ...ok, percent: 150 },
+      8: { ...ok, achieved: -1 },
+      9: { achieved: 1, total: 2, checkedOn: 100 }, // no percent
+      10: "x",
+      11: [1, 2],
+    };
+    const copy = structuredClone(stored);
+    expect(servableAchievements(stored, 100)).toEqual({ 1: ok });
+    expect(stored).toEqual(copy);
+  });
+});
+
+describe("validAchievementValue (sync writes)", () => {
+  const today = 100;
+  it("accepts null, current results, and results from versions before checkedOn", () => {
+    expect(validAchievementValue(null, today)).toBe(true);
+    expect(
+      validAchievementValue({ achieved: 0, total: 5, percent: 0, checkedOn: 100 }, today),
+    ).toBe(true);
+    expect(
+      validAchievementValue({ achieved: 5, total: 5, percent: 100, checkedOn: 90 }, today),
+    ).toBe(true);
+    expect(validAchievementValue({ achieved: 3, total: 10, percent: 30 }, today)).toBe(true);
+  });
+  it.each([
+    ["checkedOn tomorrow", { achieved: 1, total: 2, percent: 50, checkedOn: 101 }],
+    ["fractional checkedOn", { achieved: 1, total: 2, percent: 50, checkedOn: 99.5 }],
+    ["negative checkedOn", { achieved: 1, total: 2, percent: 50, checkedOn: -1 }],
+    ["checkedOn as text", { achieved: 1, total: 2, percent: 50, checkedOn: "99" }],
+    ["achieved over total", { achieved: 3, total: 2, percent: 50 }],
+    ["fractional counts", { achieved: 1.5, total: 2, percent: 75 }],
+    ["negative counts", { achieved: -1, total: 2, percent: 0 }],
+    ["percent over 100", { achieved: 1, total: 2, percent: 101 }],
+    ["percent below 0", { achieved: 1, total: 2, percent: -1 }],
+    ["percent NaN", { achieved: 1, total: 2, percent: NaN }],
+    ["array", [1, 2]],
+  ])("refuses %s", (_, value) => {
+    expect(validAchievementValue(value, today)).toBe(false);
+  });
+  it("is what a sync write is checked against", () => {
+    const day = Math.floor(Date.now() / DAY_MS);
+    const op = (value: unknown) => parseOp({ map: "achievementMap", appid: 7, op: "set", value });
+    expect(op({ achieved: 1, total: 2, percent: 50, checkedOn: day })).not.toBeNull();
+    expect(op({ achieved: 1, total: 2, percent: 50 })).not.toBeNull();
+    expect(op({ achieved: 1, total: 2, percent: 50, checkedOn: day + 30 })).toBeNull();
+    expect(op({ achieved: 9, total: 2, percent: 50, checkedOn: day })).toBeNull();
   });
 });
 
