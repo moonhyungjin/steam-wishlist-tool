@@ -2,7 +2,11 @@
 import type { FilterState } from "../useFilterState";
 import { type Item, type ToolbarPanel, type View } from "../types";
 import { countryLabel } from "../countries";
+import type { AchievementRunStatus } from "../achievementRunner";
 export function Toolbar({
+  achievementRun,
+  canCheckAchievements,
+  checkAllAchievements,
   filters,
   country,
   filteredItems,
@@ -24,6 +28,10 @@ export function Toolbar({
   togglePollMode,
   view,
 }: {
+  // The background achievement pass, while one runs (library only).
+  achievementRun: AchievementRunStatus | null;
+  canCheckAchievements: boolean;
+  checkAllAchievements: () => void;
   filters: FilterState;
   country: string;
   filteredItems: Item[];
@@ -52,9 +60,7 @@ export function Toolbar({
   // isn't price-sensitive, so no dot or hint there.
   const showRefreshNudge = refreshDue && view === "wishlist";
   const refreshTitle =
-    (view === "wishlist"
-      ? "찜목록 새로고침"
-      : "라이브러리 새로고침 (최근 플레이한 게임 업적 포함)") +
+    (view === "wishlist" ? "찜목록 새로고침" : "라이브러리 새로고침 (업적 포함)") +
     ` · ${refreshLabel}` +
     (showRefreshNudge ? " - 하루에 한 번은 새로고침해 주세요" : "");
   return (
@@ -82,6 +88,22 @@ export function Toolbar({
         />
       </div>
       <div className="headRight">
+        {view === "library" && achievementRun && achievementRun.total > 0 && (
+          <span
+            className="achievementProgress"
+            role="status"
+            title={
+              achievementRun.waiting === "blocked"
+                ? "Steam이 잠시 요청을 막았어요. 조금 뒤 자동으로 이어서 확인해요"
+                : achievementRun.waiting === "offline"
+                  ? "인터넷 연결이 돌아오면 이어서 확인해요"
+                  : "보유 게임의 업적을 차례대로 확인하고 있어요"
+            }
+          >
+            {achievementRun.waiting ? "업적 확인 대기" : "업적 확인 중"}{" "}
+            {Math.min(achievementRun.done, achievementRun.total)} / {achievementRun.total}
+          </span>
+        )}
         <span className="itemCount">
           <span className="itemCountLabel">{view === "wishlist" ? "찜목록" : "보유 게임"} </span>
           {filteredItems.length} / {items.length}개
@@ -217,6 +239,33 @@ export function Toolbar({
                     <line x1="5" y1="12" x2="19" y2="12" />
                   </svg>
                   게임 추가하기
+                </button>
+              )}
+              {view === "library" && (
+                <button
+                  type="button"
+                  className={itemClass(false)}
+                  disabled={!canCheckAchievements}
+                  title="아직 확인하지 않은 게임(플레이 기록이 없는 게임 포함)의 업적을 차례대로 불러와요"
+                  onClick={() => {
+                    checkAllAchievements();
+                    setMoreActionsOpen(false);
+                  }}
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z" />
+                    <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
+                  </svg>
+                  미확인 업적 불러오기
                 </button>
               )}
               <div className="moreActionsDivider" />

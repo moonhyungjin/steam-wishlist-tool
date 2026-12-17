@@ -1,7 +1,7 @@
 import { DEFAULT_COUNTRY } from "./countries";
-import { type Game, type LowestPrice, type AchievementInfo } from "./types";
+import { type Game, type LowestPrice } from "./types";
 import { mergeGamesInto } from "./gameLogic";
-import { ACHIEVEMENT_CHUNK, CHUNK, META_CHUNK, LOWPRICE_CHUNK, sleep } from "./constants";
+import { CHUNK, META_CHUNK, LOWPRICE_CHUNK, sleep } from "./constants";
 // One of our own API routes, as parsed JSON - or null on a network error, a non-ok status, or a
 // body that isn't JSON (a platform timeout page). Every pass below treats null as "try later".
 async function getJson<T>(url: string): Promise<T | null> {
@@ -156,39 +156,5 @@ export async function enrichLowestPrice(
     current = { ...current, ...updates };
     onUpdate(current);
     if (!d.configured) return;
-  }
-}
-// Achievement completion is per-account, per-game data with no batch endpoint on Steam's side,
-// so it's fetched as its own slow background pass (library only) after the main load - a missing
-// key means "not checked yet", an explicit null means "checked, this game has no achievements".
-export async function enrichAchievements(
-  appids: number[],
-  steamId: string,
-  initial: Record<number, AchievementInfo | null>,
-  // Called with just the entries each chunk checked, and the games Steam answered as private.
-  onUpdate: (updates: Record<number, AchievementInfo | null>, privateIds: number[]) => void,
-  // Ids in this set get re-fetched even if already in `initial` - everything else only fills in
-  // gaps. Achievement % can only change for games actually played since the last check, so
-  // "새로고침" only forces the handful of most-recently-played games instead of the whole library -
-  // re-checking 500 unplayed-since-last-time games would cost 500 individual Steam API calls
-  // (no batch endpoint for this one) for data that almost certainly didn't move.
-  forceIds: Set<number> = new Set(),
-) {
-  const targets = appids.filter((id) => forceIds.has(id) || !(id in initial));
-  for (let i = 0; i < targets.length; i += ACHIEVEMENT_CHUNK) {
-    const chunk = targets.slice(i, i + ACHIEVEMENT_CHUNK);
-    const d = await getJson<{
-      achievements?: Record<string, AchievementInfo | null>;
-      private?: number[];
-      blocked?: boolean;
-    }>(`/api/achievements?steamid=${encodeURIComponent(steamId)}&appids=${chunk.join(",")}`);
-    if (!d) return;
-    const privateIds = Array.isArray(d.private) ? d.private : [];
-    const updates: Record<number, AchievementInfo | null> = {};
-    for (const [id, info] of Object.entries(d.achievements ?? {})) {
-      if (!privateIds.includes(Number(id))) updates[Number(id)] = info as AchievementInfo | null;
-    }
-    onUpdate(updates, privateIds);
-    if (d.blocked) return;
   }
 }

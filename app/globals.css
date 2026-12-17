@@ -402,6 +402,13 @@ button:disabled {
   margin-left: auto;
   flex: none;
 }
+/* The background achievement pass, beside the item count - quiet, and gone when it's done. */
+.achievementProgress {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: var(--space-xs);
+  white-space: nowrap;
+}
 .topProgressBar {
   position: fixed;
   top: 0;

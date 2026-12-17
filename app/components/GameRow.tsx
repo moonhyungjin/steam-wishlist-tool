@@ -19,6 +19,7 @@ import {
   scoreClass,
   openLibraryOrStore,
 } from "../gameLogic";
+import type { AchievementChecks } from "../achievements";
 import {
   STATUS_LABELS,
   STATUS_ORDER,
@@ -49,6 +50,8 @@ export function GameRow({
   onSetStar,
   achievementMap,
   checkingAchievements,
+  queuedAchievements,
+  achievementChecks,
   onCheckAchievement,
   unresolvedGames,
   rowHeight,
@@ -73,6 +76,10 @@ export function GameRow({
   onSetStar: (appid: number, star: StarRating | null) => void;
   achievementMap: Record<number, AchievementInfo | null>;
   checkingAchievements: Set<number>;
+  // Due for the background pass, not reached yet.
+  queuedAchievements: Set<number>;
+  // This device's record of past checks - for the rows Steam answered private, or that failed.
+  achievementChecks: AchievementChecks;
   onCheckAchievement: (appid: number) => void;
   // Asked of Steam and not found (delisted, tools, ...) - as opposed to still on its way.
   unresolvedGames: Set<number>;
@@ -97,6 +104,7 @@ export function GameRow({
   const [editingPlaytime, setEditingPlaytime] = useState(false);
   const achievement = achievementMap[item.appid];
   const checkingAchievement = checkingAchievements.has(item.appid);
+  const achievementCheck = achievementChecks[item.appid];
   const recommend =
     GENRE_TASTE_ENABLED && view === "wishlist" && sortKey === "recommend-desc"
       ? (recommendFit[item.appid] ?? null)
@@ -401,7 +409,10 @@ export function GameRow({
               리뷰 {g.reviewPositive}%
             </span>
           ) : null}
-          {achievement != null && achievement.achieved > 0 ? (
+          {/* A checked game shows its result, 0% included; one with no achievements (null) shows
+              nothing. A game not checked yet shows only what's happening to it - never a guessed
+              0% - and nothing at all when it isn't going to be asked (never played). */}
+          {achievement != null ? (
             <a
               className={"chip " + scoreClass(achievement.percent)}
               href={`https://steamcommunity.com/profiles/${steamId}/stats/${item.appid}/achievements`}
@@ -425,15 +436,29 @@ export function GameRow({
               </svg>
             </a>
           ) : view === "library" && achievement === undefined && (!manual || manual === "steam") ? (
-            <button
-              type="button"
-              className="chip pending"
-              disabled={checkingAchievement}
-              onClick={() => onCheckAchievement(item.appid)}
-              title="클릭하면 이 게임의 업적을 바로 확인합니다"
-            >
-              {checkingAchievement ? "업적 확인 중..." : "업적 확인중 (클릭)"}
-            </button>
+            checkingAchievement ? (
+              <span className="chip pending">업적 확인 중…</span>
+            ) : achievementCheck?.s === "failed" ? (
+              <button
+                type="button"
+                className="chip pending"
+                onClick={() => onCheckAchievement(item.appid)}
+                title="업적을 가져오지 못했어요. 잠시 후 자동으로 다시 확인하고, 지금 눌러서 바로 확인할 수도 있어요"
+              >
+                업적 다시 확인
+              </button>
+            ) : achievementCheck?.s === "private" ? (
+              <span
+                className="chip pending"
+                title="Steam에서 이 게임의 업적이 공개되어 있지 않아요"
+              >
+                업적 비공개
+              </span>
+            ) : queuedAchievements.has(item.appid) ? (
+              <span className="chip pending" title="차례대로 자동으로 확인하고 있어요">
+                업적 대기
+              </span>
+            ) : null
           ) : null}
           {g && !g.koreanSupported ? (
             <span

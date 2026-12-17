@@ -19,7 +19,7 @@ const PRICE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Caps how many stale/missing appids get refreshed from ITAD in a single request, so one big
 // wishlist doesn't turn into a slow multi-second response - the rest just get picked up on a
 // later request (this one's or another visitor's), same "gap-fill over time" philosophy as
-// enrichMetacritic/enrichAchievements on the client.
+// enrichMetacritic on the client.
 const REFRESH_BATCH_CAP = 40;
 
 type PriceCacheEntry = {
