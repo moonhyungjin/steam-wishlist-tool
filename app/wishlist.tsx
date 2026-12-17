@@ -951,10 +951,18 @@ export default function Wishlist() {
       if (d.error) throw new Error(d.error);
       if (!live()) return;
       const list: Item[] = (d.items ?? []).map(
-        (x: { appid: number; playtimeMinutes: number; lastPlayedTimestamp: number | null }) => ({
+        (x: {
+          appid: number;
+          playtimeMinutes: number;
+          lastPlayedTimestamp: number | null;
+          achievementStats?: boolean;
+        }) => ({
           appid: x.appid,
           playtimeMinutes: x.playtimeMinutes,
           lastPlayedTimestamp: x.lastPlayedTimestamp,
+          ...(typeof x.achievementStats === "boolean"
+            ? { achievementStats: x.achievementStats }
+            : {}),
         }),
       );
       setLibItems(list);
