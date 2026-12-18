@@ -10,7 +10,7 @@ export type RoulettePhase = "setup" | "spinning" | "result";
 // a poll's), and one session of draws. Nothing here touches the poll's state - the two pick modes
 // never run at once (the toolbar disables each while the other is on), so neither ever has to
 // close the other and drop its picks.
-export function useRoulette(view: View, games: Record<number, Game>) {
+export function useRoulette(view: View, games: Record<number, Game>, accountEpoch: number) {
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(() => new Set());
@@ -30,7 +30,7 @@ export function useRoulette(view: View, games: Record<number, Game>) {
     setWinner(null);
     setReel([]);
   }
-  // Like a poll, a roulette belongs to the tab it was started on.
+  // Like a poll, a roulette belongs to the tab and the account it was started on.
   useEffect(() => {
     /* eslint-disable react-hooks/set-state-in-effect */
     setOpen(false);
@@ -38,7 +38,7 @@ export function useRoulette(view: View, games: Record<number, Game>) {
     setPicked(new Set());
     resetSession();
     /* eslint-enable react-hooks/set-state-in-effect */
-  }, [view]);
+  }, [view, accountEpoch]);
 
   function openRoulette() {
     resetSession();

@@ -1,10 +1,15 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Game, View } from "./types";
 import { isSteamId64 } from "./constants";
 import { getSyncToken } from "./syncToken";
 
-export function usePoll(view: View, games: Record<number, Game>, steamId: string) {
+export function usePoll(
+  view: View,
+  games: Record<number, Game>,
+  steamId: string,
+  accountEpoch: number,
+) {
   // Poll creation - pick a few games and get a login-free, shareable /poll/[pollId] link.
   // Two separate polls live behind this one piece of state: "buy" (wishlist - which to buy) and
   // "play" (library - which to play next). They're mutually exclusive and each only makes sense
@@ -50,6 +55,16 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
       closePollMode();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
+  // Another account loaded: its picks, link and error belong to the previous one. A poll still
+  // being created for it is let go - its answer is dropped when it comes back (see createPoll).
+  const epochRef = useRef(accountEpoch);
+  useEffect(() => {
+    if (epochRef.current === accountEpoch) return;
+    epochRef.current = accountEpoch;
+    closePollMode();
+    setPollCreating(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountEpoch]);
   function togglePollSelect(appid: number) {
     setPollSelected((cur) => {
       const next = new Set(cur);
@@ -76,6 +91,8 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
     const question = pollKind === "play" ? "어떤 게임을 먼저 할까요?" : "어떤 게임을 살까요?";
     setPollCreating(true);
     setPollError(null);
+    const startedFor = epochRef.current;
+    const stale = () => epochRef.current !== startedFor;
     try {
       const owner = steamId.trim();
       const token = isSteamId64(owner) ? getSyncToken(owner) : null;
@@ -88,13 +105,15 @@ export function usePoll(view: View, games: Record<number, Game>, steamId: string
         body: JSON.stringify({ candidates, question, ownerSteamId: owner }),
       });
       const body = await res.json();
+      if (stale()) return;
       if (!res.ok) throw new Error(body?.error || "투표를 만들지 못했어요.");
       setPollLink(`${location.origin}/poll/${body.pollId}`);
       setPollListed(body.listed === true);
     } catch (err) {
+      if (stale()) return;
       setPollError(err instanceof Error ? err.message : "투표를 만들지 못했어요.");
     } finally {
-      setPollCreating(false);
+      if (!stale()) setPollCreating(false);
     }
   }
   return {
