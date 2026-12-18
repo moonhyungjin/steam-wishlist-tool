@@ -3376,8 +3376,19 @@ a.pollBarBtn {
 }
 
 @media (max-width: 900px) {
+  /* The page itself scrolls on a phone (sidebar above, a 100dvh list below), so the bar would sit
+     below the fold until the page is scrolled all the way down - keep it on the screen's bottom
+     edge instead. It settles into its own spot once the page reaches the end. */
   .purchaseBar {
-    padding-bottom: env(safe-area-inset-bottom);
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin-top: 0;
+    padding: var(--space-xs) 0 calc(var(--space-xs) + env(safe-area-inset-bottom));
+    background: var(--bg);
+  }
+  .purchaseBarBtn {
+    box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35);
   }
   .purchaseBarBtn {
     min-height: 56px;
