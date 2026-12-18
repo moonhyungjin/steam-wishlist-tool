@@ -30,6 +30,49 @@ export function formatMoney(amount: number, currency: string): string {
     return `${Math.round(amount).toLocaleString("ko-KR")} ${currency}`;
   }
 }
+// The wishlist's "가격" filter: one price ceiling at a time, like the 할인 group's minimum. The steps
+// sit where store prices bunch up (indie / mid / full price), as round amounts per currency.
+export const PRICE_CEILINGS = ["free", "t1", "t2", "t3"] as const;
+export type PriceCeiling = (typeof PRICE_CEILINGS)[number];
+const PRICE_STEPS: Record<string, [number, number, number]> = {
+  KRW: [10000, 30000, 50000],
+  USD: [10, 30, 50],
+  EUR: [10, 30, 50],
+  GBP: [10, 25, 45],
+  JPY: [1000, 3000, 5000],
+  CAD: [15, 40, 65],
+  AUD: [15, 45, 75],
+  PLN: [40, 120, 200],
+  BRL: [30, 100, 180],
+  CNY: [50, 150, 250],
+  INR: [300, 1000, 2000],
+  TWD: [300, 800, 1300],
+};
+export function priceCeilingOptions(currency: string): { id: PriceCeiling; label: string }[] {
+  const steps = PRICE_STEPS[currency] ?? PRICE_STEPS.KRW;
+  const label = (n: number) =>
+    currency === "KRW" ? `${n / 10000}만원 이하` : `${formatMoney(n, currency)} 이하`;
+  return [
+    { id: "free", label: "무료" },
+    { id: "t1", label: label(steps[0]) },
+    { id: "t2", label: label(steps[1]) },
+    { id: "t3", label: label(steps[2]) },
+  ];
+}
+// Current (after-discount) price; free-to-play games have no price option at all (priceValue
+// null), so isFree counts as 0. A game with no known price never passes a ceiling.
+export function withinPriceCeiling(
+  g: Pick<Game, "isFree" | "priceValue"> | undefined,
+  ceiling: PriceCeiling,
+  currency: string,
+): boolean {
+  if (!g) return false;
+  const cents = g.isFree ? 0 : g.priceValue;
+  if (cents == null) return false;
+  if (ceiling === "free") return cents === 0;
+  const steps = PRICE_STEPS[currency] ?? PRICE_STEPS.KRW;
+  return cents <= steps[PRICE_CEILINGS.indexOf(ceiling) - 1] * 100;
+}
 export function lowestPriceStatus(
   g: Pick<Game, "discountPercent" | "priceValue" | "lowestPrice"> | undefined,
 ): LowestPriceStatus {

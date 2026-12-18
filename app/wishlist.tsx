@@ -1,10 +1,12 @@
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Grid, List } from "react-window";
-import { DEFAULT_COUNTRY, isSupportedCountry } from "./countries";
+import { COUNTRIES, DEFAULT_COUNTRY, isSupportedCountry } from "./countries";
 import { type Item, type View, type Profile, type Game, type ToolbarPanel } from "./types";
 import {
   lowestPriceStatus,
+  priceCeilingOptions,
+  withinPriceCeiling,
   genreLevelInfo,
   sortItems,
   mergeGamesInto,
@@ -352,6 +354,7 @@ export default function Wishlist() {
     setSortKey,
     nameQuery,
     minDiscount,
+    maxPrice,
     excludeEarlyAccess,
     excludeComingSoon,
     excludeNotLowest,
@@ -421,6 +424,17 @@ export default function Wishlist() {
     }
     return counts;
   }, [wlItems, wlGames]);
+  // Cumulative like discountTierCounts: a game under 1만원 also counts toward 3만원 and 5만원.
+  const currency = COUNTRIES.find((c) => c.code === country)?.currency ?? "KRW";
+  const priceCeilingCounts = useMemo(
+    () =>
+      priceCeilingOptions(currency).map((o) => ({
+        ...o,
+        count: wlItems.filter((item) => withinPriceCeiling(wlGames[item.appid], o.id, currency))
+          .length,
+      })),
+    [wlItems, wlGames, currency],
+  );
   // Achievements are checked by a background pass over the library (app/achievementRunner.ts):
   // the games being asked right now, the rest of what's due, this device's record of past checks
   // (for rows Steam answered private or that failed) and the pass's progress, for the toolbar.
@@ -614,6 +628,8 @@ export default function Wishlist() {
       if (pollActiveForView && pollShowSelectedOnly && !pollSelected.has(item.appid)) return false;
       if (view === "wishlist" && minDiscount > 0 && !(g && g.discountPercent >= minDiscount))
         return false;
+      if (view === "wishlist" && maxPrice && !withinPriceCeiling(g, maxPrice, currency))
+        return false;
       if (view === "wishlist" && excludeEarlyAccess && g?.earlyAccess) return false;
       if (view === "wishlist" && excludeComingSoon && g?.comingSoon) return false;
       if (view === "wishlist" && excludeNotLowest && lowestPriceStatus(g) === "not-at-low")
@@ -655,6 +671,8 @@ export default function Wishlist() {
     pollShowSelectedOnly,
     pollSelected,
     minDiscount,
+    maxPrice,
+    currency,
     excludeEarlyAccess,
     excludeComingSoon,
     excludeNotLowest,
@@ -712,6 +730,7 @@ export default function Wishlist() {
     sortKey !== null ||
     (view === "wishlist"
       ? minDiscount > 0 ||
+        maxPrice !== null ||
         excludeEarlyAccess ||
         excludeComingSoon ||
         excludeNotLowest ||
@@ -1193,6 +1212,7 @@ export default function Wishlist() {
       <Sidebar
         filters={filters}
         discountTierCounts={discountTierCounts}
+        priceCeilingCounts={priceCeilingCounts}
         error={error}
         formVisible={formVisible}
         genreCounts={genreCounts}
