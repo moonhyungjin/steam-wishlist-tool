@@ -32,7 +32,7 @@ test("a half-filled library cache fetches only the missing games on the next vis
       localStorage.setItem(
         "library:cache",
         JSON.stringify({
-          version: 13,
+          version: 14,
           country: "KR",
           steamId: id,
           items: [1, 2, 3].map((appid) => ({ appid, playtimeMinutes: 60 })),

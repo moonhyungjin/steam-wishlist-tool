@@ -240,6 +240,7 @@ export function withoutRegionPrices(g: Game): Game {
     price: "",
     initialPrice: null,
     priceValue: null,
+    originalPriceValue: null,
     discountPercent: 0,
     discountEndDate: null,
     discountEndTimestamp: null,
