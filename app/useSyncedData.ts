@@ -161,6 +161,14 @@ export function useSyncedData(steamId: string) {
   // localStorage when the new account loads, and the first-sync upload (see syncFromServer) would
   // push them straight into the new account's own server record.
   const activeSyncIdRef = useRef<string | null>(null);
+  // The same account as state, for rendering: features that act for the account whose data is on
+  // screen (poll owner, 내 투표, the sync code, achievement links) read this, never the id box -
+  // 계정 변경 can leave another, not yet loaded id typed there.
+  const [activeId, setActiveIdState] = useState("");
+  function setActiveId(id: string) {
+    activeSyncIdRef.current = id;
+    setActiveIdState(id);
+  }
   // One queue per account this tab has used: a switch away leaves the previous account's queue
   // sending its own ops in the background instead of stranding them.
   const queuesRef = useRef(new Map<string, SyncQueue>());
@@ -344,7 +352,7 @@ export function useSyncedData(steamId: string) {
       setSyncUnavailable(false);
       setSyncVerified(false);
     }
-    activeSyncIdRef.current = id;
+    setActiveId(id);
     // This account's own conflicts - each account's are stored apart.
     refreshConflicts(id);
   }
@@ -530,7 +538,7 @@ export function useSyncedData(steamId: string) {
   // made here while locked out were never this record's, so neither they nor a catch-up upload of
   // this device's local data get written into it.
   function linkSyncCode(code: string): boolean {
-    const id = steamId.trim();
+    const id = activeSyncIdRef.current ?? "";
     if (!isSteamId64(id) || !setSyncToken(id, code)) return false;
     queueFor(id).clear();
     setHeldChanges(0);
@@ -632,5 +640,7 @@ export function useSyncedData(steamId: string) {
     // render - e.g. a load kicked off right after an account switch or a server pull.
     currentAchievements: () => achievementMapRef.current,
     activeSyncIdRef,
+    activeId,
+    setActiveId,
   };
 }

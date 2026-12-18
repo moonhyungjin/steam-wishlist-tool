@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { loadWishlist, mockApis } from "./helpers";
+import { loadWishlist, mockApis, STEAM_ID } from "./helpers";
 
 // Picks and drafts belong to the account they were made under: switching accounts on the same tab
 // must not carry roulette picks, poll picks or an unsaved budget over to the next account.
@@ -50,4 +50,26 @@ test("switching accounts drops roulette and poll picks and an unsaved budget", a
   await expect(
     page.locator(".rouletteDialog").getByRole("radio", { name: /직접 고르기\s*0개/ }),
   ).toBeVisible();
+});
+
+// 계정 변경 with another id only typed (not loaded) leaves the first account's list on screen: a
+// poll made from it is still that account's.
+test("a poll made after typing another id is owned by the account on screen", async ({ page }) => {
+  await mockApis(page, games);
+  let owner: string | undefined;
+  await page.route("**/api/poll", async (r) => {
+    owner = r.request().postDataJSON().ownerSteamId;
+    await r.fulfill({ json: { pollId: "abc123" } });
+  });
+  await loadWishlist(page);
+  await menu(page, "구매 투표 만들기");
+  await row(page, "Game 1").click();
+  await row(page, "Game 2").click();
+
+  await page.getByRole("button", { name: "계정 변경" }).click();
+  await page.getByPlaceholder("Steam ID64").fill(B);
+  await page.getByRole("button", { name: "투표 링크 만들기" }).click();
+
+  await expect(page.getByText("투표 링크가 만들어졌어요!")).toBeVisible();
+  expect(owner).toBe(STEAM_ID);
 });
