@@ -7,7 +7,6 @@ import {
   type Rating,
   type StarRating,
   type AchievementInfo,
-  type ManualPlatform,
 } from "./types";
 import {
   GENRE_XP_PER_LEVEL_SQ,
