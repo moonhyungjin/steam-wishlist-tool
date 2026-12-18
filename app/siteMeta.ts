@@ -12,6 +12,14 @@ export const SITE_URL = process.env.VERCEL_PROJECT_PRODUCTION_URL
     ? "http://localhost:3000"
     : PRODUCTION_URL;
 
+// The app's own card (/, /about): the title and the W mark. Polls keep OG_IMAGE below.
+export const HOME_OG_IMAGE = {
+  url: "/og-home.png",
+  width: 1200,
+  height: 540,
+  alt: "My Steam Wishlist - Personal Steam Tool",
+};
+
 export const OG_IMAGE = {
   url: "/og-poll.png",
   width: 1200,

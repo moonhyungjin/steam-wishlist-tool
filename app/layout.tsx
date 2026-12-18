@@ -1,19 +1,19 @@
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
-import { OG_IMAGE, SITE_URL } from "./siteMeta";
+import { HOME_OG_IMAGE, SITE_URL } from "./siteMeta";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: "My Steam Wishlist",
-  description: "Personal Steam wishlist dashboard",
+  description: "Steam 찜목록 할인·최저가와 라이브러리를 한눈에",
   openGraph: {
     title: "My Steam Wishlist",
-    description: "Personal Steam wishlist dashboard",
+    description: "Steam 찜목록 할인·최저가와 라이브러리를 한눈에",
     siteName: "My Steam Wishlist",
     type: "website",
-    images: [OG_IMAGE],
+    images: [HOME_OG_IMAGE],
   },
-  twitter: { card: "summary_large_image", images: [OG_IMAGE.url] },
+  twitter: { card: "summary_large_image", images: [HOME_OG_IMAGE.url] },
 };
 // Without this, mobile browsers assume a ~980px desktop-width page and scale the whole thing down
 // to fit the screen - everything renders tiny instead of actually reflowing at phone width.
