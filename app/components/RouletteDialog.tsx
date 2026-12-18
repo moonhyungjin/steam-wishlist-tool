@@ -4,57 +4,49 @@ import type { Game, ManualPlatform, View } from "../types";
 import { MANUAL_PLATFORM_LABELS } from "../constants";
 import { launchGameOrStore } from "../gameLogic";
 import { canLaunch, hasStorePage } from "../roulette";
-import type { RoulettePhase, RouletteSource } from "../useRoulette";
+import type { useRoulette } from "../useRoulette";
 import { CloseButton } from "./CloseButton";
 import { RouletteCover, RouletteReel } from "./RouletteReel";
 
 // The 룰렛 dialog: pick where the candidates come from, spin, and act on the result. A native
 // <dialog> opened with showModal() gives the focus trap, Escape and the inert page behind it.
+// listCandidates: the games the list shows now (the "지금 목록" source).
 export function RouletteDialog({
-  open,
+  roulette,
+  listCandidates,
   view,
-  phase,
-  source,
-  listCount,
-  pickedCount,
-  remaining,
-  winner,
-  reel,
-  winnerIndex,
   games,
   manualPlatform,
   detailFor,
   touch,
-  onChooseSource,
-  onSpin,
-  onSpinWithoutWinner,
-  onStartPicking,
-  onFinish,
-  onClose,
 }: {
-  open: boolean;
+  roulette: ReturnType<typeof useRoulette>;
+  listCandidates: number[];
   view: View;
-  phase: RoulettePhase;
-  source: RouletteSource;
-  listCount: number;
-  pickedCount: number;
-  remaining: number;
-  winner: number | null;
-  reel: number[];
-  winnerIndex: number;
   games: Record<number, Game>;
   manualPlatform: Record<number, ManualPlatform>;
   detailFor: (appid: number) => string;
   // No Steam client on a phone: a launch would fail, and its store fallback opens outside the
   // click, where pop-up blockers stop it - so phones get the store link instead.
   touch: boolean;
-  onChooseSource: (s: RouletteSource) => void;
-  onSpin: () => void;
-  onSpinWithoutWinner: () => void;
-  onStartPicking: () => void;
-  onFinish: () => void;
-  onClose: () => void;
 }) {
+  const {
+    rouletteOpen: open,
+    roulettePhase: phase,
+    rouletteSource: source,
+    rouletteRemaining: remaining,
+    rouletteWinner: winner,
+    rouletteReel: reel,
+    rouletteWinnerIndex: winnerIndex,
+    chooseSource: onChooseSource,
+    spinWithoutWinner: onSpinWithoutWinner,
+    startPicking: onStartPicking,
+    finishSpin: onFinish,
+    closeRoulette: onClose,
+  } = roulette;
+  const listCount = listCandidates.length;
+  const pickedCount = roulette.roulettePicked.size;
+  const onSpin = () => roulette.spin(listCandidates);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;

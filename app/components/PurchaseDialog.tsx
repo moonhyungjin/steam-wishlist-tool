@@ -17,8 +17,9 @@ import type { usePurchase } from "../usePurchase";
 import { CloseButton } from "./CloseButton";
 import { BudgetMeter, EXCLUDED_LABELS, excludedCount, excludedText, money } from "./Purchase";
 
+type PurchaseState = ReturnType<typeof usePurchase>;
 type PurchaseActions = Pick<
-  ReturnType<typeof usePurchase>,
+  PurchaseState,
   | "selectPurchase"
   | "selectAllPurchase"
   | "removePurchase"
@@ -32,10 +33,20 @@ type PurchaseActions = Pick<
 // content exists only while it's open, so nothing here runs for a closed sheet and nothing typed
 // into it (an unsaved budget) outlives a close.
 export function PurchaseDialog({
-  open,
-  onClose,
-  ...sheet
-}: { open: boolean; onClose: () => void } & SheetProps) {
+  purchase,
+  games,
+  ownerId,
+  country,
+  currency,
+}: {
+  purchase: PurchaseState;
+  games: Record<number, Game>;
+  ownerId: string;
+  country: string;
+  currency: string;
+}) {
+  const open = purchase.purchaseOpen;
+  const onClose = purchase.closePurchase;
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -56,7 +67,21 @@ export function PurchaseDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      {open && <PurchaseSheet onClose={onClose} {...sheet} />}
+      {open && (
+        <PurchaseSheet
+          onClose={onClose}
+          store={purchase.purchase}
+          summary={purchase.purchaseSummary}
+          games={games}
+          wishlist={purchase.purchaseOnWishlist}
+          ownerId={ownerId}
+          country={country}
+          currency={currency}
+          budget={purchase.purchaseBudget}
+          unsaved={purchase.purchaseUnsaved}
+          actions={purchase}
+        />
+      )}
     </dialog>
   );
 }

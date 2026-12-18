@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Game } from "./types";
+import type { Game, Item } from "./types";
 import {
   EMPTY_PURCHASE,
   addCandidate,
@@ -12,6 +12,7 @@ import {
   setAllSelected,
   setBudget,
   setSelected,
+  summarize,
   type PurchaseOp,
   type PurchaseStore,
 } from "./purchase";
@@ -22,7 +23,23 @@ import {
 // other; the storage event brings the other tab's changes in. When a write fails, the edits since
 // are kept and replayed over the stored copy until a write succeeds (see commitPurchase), and
 // `purchaseUnsaved` tells the UI.
-export function usePurchase(ownerId: string, persist: boolean, country: string, currency: string) {
+// wishlist: that account's list as loaded (what the totals and the rows' toggles are about).
+// onWishlistTab: the sheet only opens over the wishlist.
+export function usePurchase({
+  ownerId,
+  persist,
+  country,
+  currency,
+  wishlist,
+  onWishlistTab,
+}: {
+  ownerId: string;
+  persist: boolean;
+  country: string;
+  currency: string;
+  wishlist: { items: Item[]; games: Record<number, Game>; loading: boolean };
+  onWishlistTab: boolean;
+}) {
   const key = ownerId ? purchaseStorageKey(ownerId) : "";
   const [store, setStore] = useState<PurchaseStore>(EMPTY_PURCHASE);
   const [unsaved, setUnsaved] = useState(false);
@@ -70,10 +87,24 @@ export function usePurchase(ownerId: string, persist: boolean, country: string, 
   }
 
   const inPurchase = useMemo(() => new Set(store.items.map((e) => e.appid)), [store]);
+  // Only a settled, loaded wishlist can say a candidate left it (an account switch or a reload
+  // empties or reshuffles the list for a moment).
+  const { items, games, loading } = wishlist;
+  const onWishlist = useMemo(
+    () => (ownerId && !loading && items.length ? new Set(items.map((i) => i.appid)) : null),
+    [ownerId, loading, items],
+  );
+  const summary = useMemo(() => summarize(store, games, onWishlist), [store, games, onWishlist]);
+  const [open, setOpen] = useState(false);
 
   return {
     purchase: store,
     inPurchase,
+    purchaseOnWishlist: onWishlist,
+    purchaseSummary: summary,
+    purchaseOpen: open && onWishlistTab && !!ownerId,
+    openPurchase: () => setOpen(true),
+    closePurchase: () => setOpen(false),
     purchaseUnsaved: unsaved,
     purchaseBudget: store.budgets[country] as number | undefined,
     // Decided on the newest copy, not on what the last render showed - once: a replay after a

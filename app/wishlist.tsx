@@ -64,7 +64,6 @@ import { RouletteDialog } from "./components/RouletteDialog";
 import { PurchaseBar } from "./components/Purchase";
 import { PurchaseDialog } from "./components/PurchaseDialog";
 import { usePurchase } from "./usePurchase";
-import { summarize } from "./purchase";
 import { GameRow } from "./components/GameRow";
 import { CardCell } from "./components/CardCell";
 import { CountryPanel } from "./components/CountryPanel";
@@ -312,20 +311,8 @@ export default function Wishlist() {
 
   const items = view === "wishlist" ? wlItems : combinedLibItems;
   const games = view === "wishlist" ? wlGames : combinedLibGames;
-  const {
-    pollSelected,
-    pollShowSelectedOnly,
-    setPollShowSelectedOnly,
-    pollCreating,
-    pollError,
-    pollLink,
-    pollListed,
-    pollActiveForView,
-    togglePollMode,
-    closePollMode,
-    togglePollSelect,
-    createPoll,
-  } = usePoll(view, games, activeId, accountEpoch);
+  const poll = usePoll(view, games, activeId, accountEpoch);
+  const { pollSelected, pollShowSelectedOnly, pollActiveForView, togglePollSelect } = poll;
   const roulette = useRoulette(view, games, accountEpoch);
   const { roulettePicking, roulettePicked } = roulette;
   // The list's pick checkboxes belong to whichever pick mode is on - never both at once (the
@@ -334,11 +321,28 @@ export default function Wishlist() {
   const selection = useMemo<GameSelection | null>(
     () =>
       roulettePicking
-        ? { mode: "roulette", selected: roulettePicked, toggle: rouletteTogglePick, title: "룰렛 후보로 추가" }
+        ? {
+            mode: "roulette",
+            selected: roulettePicked,
+            toggle: rouletteTogglePick,
+            title: "룰렛 후보로 추가",
+          }
         : pollActiveForView
-          ? { mode: "poll", selected: pollSelected, toggle: togglePollSelect, title: "투표 후보로 추가" }
+          ? {
+              mode: "poll",
+              selected: pollSelected,
+              toggle: togglePollSelect,
+              title: "투표 후보로 추가",
+            }
           : null,
-    [roulettePicking, roulettePicked, rouletteTogglePick, pollActiveForView, pollSelected, togglePollSelect],
+    [
+      roulettePicking,
+      roulettePicked,
+      rouletteTogglePick,
+      pollActiveForView,
+      pollSelected,
+      togglePollSelect,
+    ],
   );
   const loading = view === "wishlist" ? wlLoading : libLoading;
   const progress = view === "wishlist" ? wlProgress : libProgress;
@@ -357,7 +361,7 @@ export default function Wishlist() {
   // room. Opening a panel during a poll leaves the poll alone, since ending it drops the picks.
   function togglePollFromMenu(kind: "buy" | "play") {
     if (!pollActiveForView) setOpenPanel(null);
-    togglePollMode(kind);
+    poll.togglePollMode(kind);
   }
   const { markRefreshed, statusFor } = useRefreshStamp();
   const filters = useFilterState();
@@ -439,29 +443,22 @@ export default function Wishlist() {
   // Cumulative like discountTierCounts: a game under 1만원 also counts toward 3만원 and 5만원.
   const currency = COUNTRIES.find((c) => c.code === country)?.currency ?? "KRW";
   // 구매 후보: kept per wishlist owner, in memory only when "이 정보 저장" is off.
-  const purchaseState = usePurchase(wlOwnerId, rememberMe, country, currency);
-  const { purchase, inPurchase, purchaseBudget, purchaseUnsaved } = purchaseState;
-  const [purchaseOpen, setPurchaseOpen] = useState(false);
-  const purchaseEnabled = !!wlOwnerId;
-  // Only a settled, loaded wishlist can say a candidate left it (an account switch or a reload
-  // empties or reshuffles the list for a moment).
-  const purchaseWishlist = useMemo(
-    () =>
-      wlOwnerId && !wlLoading && wlItems.length ? new Set(wlItems.map((i) => i.appid)) : null,
-    [wlOwnerId, wlLoading, wlItems],
-  );
-  const purchaseSummary = useMemo(
-    () => summarize(purchase, wlGames, purchaseWishlist),
-    [purchase, wlGames, purchaseWishlist],
-  );
+  const purchase = usePurchase({
+    ownerId: wlOwnerId,
+    persist: rememberMe,
+    country,
+    currency,
+    wishlist: { items: wlItems, games: wlGames, loading: wlLoading },
+    onWishlistTab: view === "wishlist",
+  });
   // What a wishlist row/card needs of 구매 후보.
-  const togglePurchaseFor = purchaseState.togglePurchase;
+  const { inPurchase, togglePurchase } = purchase;
   const rowPurchase = useMemo<RowPurchase | null>(
     () =>
-      view === "wishlist" && purchaseEnabled
-        ? { added: inPurchase, toggle: (appid) => togglePurchaseFor(appid, wlGames[appid]) }
+      view === "wishlist" && wlOwnerId
+        ? { added: inPurchase, toggle: (appid) => togglePurchase(appid, wlGames[appid]) }
         : null,
-    [view, purchaseEnabled, inPurchase, togglePurchaseFor, wlGames],
+    [view, wlOwnerId, inPurchase, togglePurchase, wlGames],
   );
   const priceCeilingCounts = useMemo(
     () =>
@@ -1278,19 +1275,7 @@ export default function Wishlist() {
         {openPanel === "myPolls" && (
           <MyPollsPanel steamId={activeId} onClose={() => setOpenPanel(null)} />
         )}
-        {pollActiveForView && (
-          <PollBar
-            closePollMode={closePollMode}
-            createPoll={createPoll}
-            pollCreating={pollCreating}
-            pollError={pollError}
-            pollLink={pollLink}
-            pollListed={pollListed}
-            pollSelected={pollSelected}
-            pollShowSelectedOnly={pollShowSelectedOnly}
-            setPollShowSelectedOnly={setPollShowSelectedOnly}
-          />
-        )}
+        {pollActiveForView && <PollBar poll={poll} />}
         {roulettePicking && (
           <RouletteBar
             count={roulettePicked.size}
@@ -1300,26 +1285,13 @@ export default function Wishlist() {
           />
         )}
         <RouletteDialog
-          open={roulette.rouletteOpen}
+          roulette={roulette}
+          listCandidates={rouletteListCandidates}
           view={view}
-          phase={roulette.roulettePhase}
-          source={roulette.rouletteSource}
-          listCount={rouletteListCandidates.length}
-          pickedCount={roulettePicked.size}
-          remaining={roulette.rouletteRemaining}
-          winner={roulette.rouletteWinner}
-          reel={roulette.rouletteReel}
-          winnerIndex={roulette.rouletteWinnerIndex}
           games={games}
           manualPlatform={manualPlatform}
           detailFor={rouletteDetail}
           touch={isMobile}
-          onChooseSource={roulette.chooseSource}
-          onSpin={() => roulette.spin(rouletteListCandidates)}
-          onSpinWithoutWinner={roulette.spinWithoutWinner}
-          onStartPicking={roulette.startPicking}
-          onFinish={roulette.finishSpin}
-          onClose={roulette.closeRoulette}
         />
         {(view === "library" || conflictCount > 0) && (
           <SyncBanner
@@ -1419,28 +1391,21 @@ export default function Wishlist() {
           ) : null}
         </div>
         {/* Hidden while a pick mode is on: the rows are toggles then, and phones need the room. */}
-        {rowPurchase && purchaseSummary.total > 0 && !selection && (
+        {rowPurchase && purchase.purchaseSummary.total > 0 && !selection && (
           <PurchaseBar
-            summary={purchaseSummary}
-            budget={purchaseBudget}
+            summary={purchase.purchaseSummary}
+            budget={purchase.purchaseBudget}
             currency={currency}
-            unsaved={purchaseUnsaved}
-            onOpen={() => setPurchaseOpen(true)}
+            unsaved={purchase.purchaseUnsaved}
+            onOpen={purchase.openPurchase}
           />
         )}
         <PurchaseDialog
-          open={purchaseOpen && view === "wishlist" && purchaseEnabled}
-          onClose={() => setPurchaseOpen(false)}
-          store={purchase}
-          summary={purchaseSummary}
+          purchase={purchase}
           games={wlGames}
-          wishlist={purchaseWishlist}
           ownerId={wlOwnerId}
           country={country}
           currency={currency}
-          budget={purchaseBudget}
-          unsaved={purchaseUnsaved}
-          actions={purchaseState}
         />
       </main>
     </div>
