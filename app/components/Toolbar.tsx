@@ -21,6 +21,9 @@ export function Toolbar({
   moreActionsWrapRef,
   openPanel,
   pollActiveForView,
+  rouletteActive,
+  roulettePicking,
+  openRoulette,
   syncLocked,
   setLayoutMode,
   setMoreActionsOpen,
@@ -45,6 +48,11 @@ export function Toolbar({
   moreActionsOpen: boolean;
   moreActionsWrapRef: React.RefObject<HTMLDivElement | null>;
   pollActiveForView: boolean;
+  // The 룰렛's dialog or pick mode is up; picking blocks starting a poll and vice versa, so
+  // neither has to end the other (ending a poll drops its picks).
+  rouletteActive: boolean;
+  roulettePicking: boolean;
+  openRoulette: () => void;
   openPanel: ToolbarPanel | null;
   togglePanel: (panel: ToolbarPanel) => void;
   syncLocked: boolean;
@@ -163,7 +171,7 @@ export function Toolbar({
         <div className="moreActionsWrap" ref={moreActionsWrapRef}>
           <button
             type="button"
-            className={"refreshBtn" + (pollActiveForView ? " active" : "")}
+            className={"refreshBtn" + (pollActiveForView || roulettePicking ? " active" : "")}
             onClick={() => setMoreActionsOpen((v) => !v)}
             title="더보기"
           >
@@ -177,7 +185,37 @@ export function Toolbar({
             <div className="moreActionsMenu">
               <button
                 type="button"
+                className={itemClass(rouletteActive)}
+                disabled={pollActiveForView}
+                title={pollActiveForView ? "투표 후보를 고르는 중이에요" : undefined}
+                onClick={() => {
+                  openRoulette();
+                  setMoreActionsOpen(false);
+                }}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <line x1="9" y1="5" x2="9" y2="19" />
+                  <line x1="15" y1="5" x2="15" y2="19" />
+                  <polyline points="1 12 3 12" />
+                  <polyline points="21 12 23 12" />
+                </svg>
+                {view === "wishlist" ? "룰렛: 뭐 살까?" : "룰렛: 뭐 할까?"}
+              </button>
+              <button
+                type="button"
                 className={itemClass(pollActiveForView)}
+                disabled={roulettePicking}
+                title={roulettePicking ? "룰렛 후보를 고르는 중이에요" : undefined}
                 onClick={() => {
                   togglePollMode(view === "wishlist" ? "buy" : "play");
                   setMoreActionsOpen(false);

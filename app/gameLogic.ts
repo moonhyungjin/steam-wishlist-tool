@@ -208,6 +208,13 @@ export function sortItems(
 // tab shortly after - the classic custom-protocol-link pattern: a successful handoff to another
 // app typically blurs the browser window, so no blur within the timeout means it didn't work.
 export function openLibraryOrStore(appid: number) {
+  openSteamOrStore(`steam://nav/games/details/${appid}`, appid);
+}
+// The 룰렛's "게임 실행": starts the game (Steam offers to install it if needed), same fallback.
+export function launchGameOrStore(appid: number) {
+  openSteamOrStore(`steam://run/${appid}`, appid);
+}
+function openSteamOrStore(steamUri: string, appid: number) {
   const storeUrl = `https://store.steampowered.com/app/${appid}`;
   let handled = false;
   const timer = setTimeout(() => {
@@ -221,7 +228,7 @@ export function openLibraryOrStore(appid: number) {
     window.removeEventListener("blur", onBlur);
   };
   window.addEventListener("blur", onBlur);
-  window.location.href = `steam://nav/games/details/${appid}`;
+  window.location.href = steamUri;
 }
 // Everything about a game that depends on the store region. A region change blanks these rather
 // than keeping the old values until the new ones arrive: a chunk that fails, or a game the new

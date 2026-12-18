@@ -25,6 +25,7 @@ export function CardCell({
   pollMode,
   pollSelected,
   onTogglePollSelect,
+  selectTitle,
 }: CellComponentProps<{
   items: Item[];
   games: Record<number, Game>;
@@ -36,6 +37,8 @@ export function CardCell({
   pollMode: boolean;
   pollSelected: Set<number>;
   onTogglePollSelect: (appid: number) => void;
+  // The pick checkbox serves both a poll's and the 룰렛's pick mode (never both at once).
+  selectTitle: string;
 }>) {
   const index = rowIndex * columnCount + columnIndex;
   const item = items[index];
@@ -117,7 +120,7 @@ export function CardCell({
         // also triggering navigation.
         <label
           className="pollSelectCheckCard"
-          title="투표 후보로 추가"
+          title={selectTitle}
           onClick={(e) => e.stopPropagation()}
         >
           <input
