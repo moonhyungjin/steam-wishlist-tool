@@ -54,6 +54,9 @@ import { Toolbar } from "./components/Toolbar";
 import { PollBar } from "./components/PollBar";
 import { RouletteBar } from "./components/RouletteBar";
 import { RouletteDialog } from "./components/RouletteDialog";
+import { PurchaseBar, PurchaseDialog } from "./components/Purchase";
+import { usePurchase } from "./usePurchase";
+import { summarize } from "./purchase";
 import { GameRow } from "./components/GameRow";
 import { CardCell } from "./components/CardCell";
 import { CountryPanel } from "./components/CountryPanel";
@@ -161,6 +164,7 @@ export default function Wishlist() {
     setProfileError("");
     setSignInNotice(null);
     setWlItems([]);
+    setWlOwnerId("");
     setWlGames({});
     setWlProgress({ done: 0, total: 0 });
     setWlFetchedOnce(false);
@@ -202,6 +206,9 @@ export default function Wishlist() {
   }
 
   const [wlItems, setWlItems] = useState<Item[]>([]);
+  // The account whose wishlist wlItems is - not the id box, which can hold a half-typed other id.
+  // 구매 후보 is kept under this one.
+  const [wlOwnerId, setWlOwnerId] = useState("");
   const [wlGames, setWlGames] = useState<Record<number, Game>>({});
   const [wlLoading, setWlLoading] = useState(false);
   const [wlProgress, setWlProgress] = useState({ done: 0, total: 0 });
@@ -438,6 +445,23 @@ export default function Wishlist() {
   }, [wlItems, wlGames]);
   // Cumulative like discountTierCounts: a game under 1만원 also counts toward 3만원 and 5만원.
   const currency = COUNTRIES.find((c) => c.code === country)?.currency ?? "KRW";
+  // 구매 후보: kept per wishlist owner, in memory only when "이 정보 저장" is off.
+  const purchaseState = usePurchase(wlOwnerId, rememberMe, country, currency);
+  const { purchase, inPurchase, purchaseBudget } = purchaseState;
+  const [purchaseOpen, setPurchaseOpen] = useState(false);
+  const purchaseEnabled = !!wlOwnerId;
+  // Only a settled, loaded wishlist can say a candidate left it (an account switch or a reload
+  // empties or reshuffles the list for a moment).
+  const purchaseWishlist = useMemo(
+    () =>
+      wlOwnerId && !wlLoading && wlItems.length ? new Set(wlItems.map((i) => i.appid)) : null,
+    [wlOwnerId, wlLoading, wlItems],
+  );
+  const purchaseSummary = useMemo(
+    () => summarize(purchase, wlGames, purchaseWishlist),
+    [purchase, wlGames, purchaseWishlist],
+  );
+  const togglePurchase = (appid: number) => purchaseState.togglePurchase(appid, wlGames[appid]);
   const priceCeilingCounts = useMemo(
     () =>
       priceCeilingOptions(currency).map((o) => ({
@@ -842,6 +866,7 @@ export default function Wishlist() {
         (wl?.country ?? DEFAULT_COUNTRY) === savedCountry;
       if (wlCacheValid) {
         setWlItems(wl.items);
+        setWlOwnerId(wl.steamId);
         setWlGames(wl.games ?? {});
         resumeMissingGames("wishlist", wl.steamId, wl.items, wl.games ?? {});
       }
@@ -1096,6 +1121,7 @@ export default function Wishlist() {
       if (!live()) return;
       const list: Item[] = (d.items ?? []).map((x: { appid: number }) => ({ appid: x.appid }));
       setWlItems(list);
+      setWlOwnerId(id);
       setWlFetchedOnce(true);
       setEditingCreds(false);
       const listAppids = new Set(list.map((x) => x.appid));
@@ -1438,6 +1464,9 @@ export default function Wishlist() {
                 pollSelected: selectSet,
                 onTogglePollSelect: selectToggle,
                 selectTitle,
+                purchaseEnabled,
+                inPurchase,
+                onTogglePurchase: togglePurchase,
               }}
               style={{ height: listSize.height, width: "100%" }}
             />
@@ -1470,6 +1499,9 @@ export default function Wishlist() {
                     pollSelected: selectSet,
                     onTogglePollSelect: selectToggle,
                     selectTitle,
+                    purchaseEnabled,
+                    inPurchase,
+                    onTogglePurchase: togglePurchase,
                   }}
                   style={{ height: listSize.height, width: "100%" }}
                 />
@@ -1477,6 +1509,31 @@ export default function Wishlist() {
             })()
           ) : null}
         </div>
+        {/* Hidden while a pick mode is on: the rows are toggles then, and phones need the room. */}
+        {view === "wishlist" && purchaseEnabled && purchaseSummary.total > 0 && !selectMode && (
+          <PurchaseBar
+            summary={purchaseSummary}
+            budget={purchaseBudget}
+            currency={currency}
+            onOpen={() => setPurchaseOpen(true)}
+          />
+        )}
+        <PurchaseDialog
+          open={purchaseOpen && view === "wishlist" && purchaseEnabled}
+          onClose={() => setPurchaseOpen(false)}
+          store={purchase}
+          summary={purchaseSummary}
+          games={wlGames}
+          wishlist={purchaseWishlist}
+          ownerId={wlOwnerId}
+          currency={currency}
+          budget={purchaseBudget}
+          onToggleSelect={purchaseState.selectPurchase}
+          onSelectAll={purchaseState.selectAllPurchase}
+          onRemove={purchaseState.removePurchase}
+          onClear={purchaseState.clearPurchase}
+          onSetBudget={purchaseState.setPurchaseBudget}
+        />
       </main>
     </div>
   );

@@ -31,6 +31,7 @@ import {
 } from "../constants";
 import { GENRE_TASTE_ENABLED } from "../genres";
 import { StatusGlyph, CoverPlaceholder, StarGlyph, StarPicker } from "./Glyphs";
+import { CartIcon, PurchaseToggle } from "./Purchase";
 const RECOMMEND_FIT_LABELS: Record<RecommendFit, string> = {
   good: "잘 맞음",
   mid: "보통",
@@ -65,6 +66,9 @@ export function GameRow({
   pollSelected,
   onTogglePollSelect,
   selectTitle,
+  purchaseEnabled,
+  inPurchase,
+  onTogglePurchase,
 }: RowComponentProps<{
   items: Item[];
   games: Record<number, Game>;
@@ -96,6 +100,10 @@ export function GameRow({
   onTogglePollSelect: (appid: number) => void;
   // The pick checkbox serves both a poll's and the 룰렛's pick mode (never both at once).
   selectTitle: string;
+  // 구매 후보 (wishlist only; false when no account's wishlist is loaded).
+  purchaseEnabled: boolean;
+  inPurchase: Set<number>;
+  onTogglePurchase: (appid: number) => void;
 }>) {
   const item = items[index];
   const g = games[item.appid];
@@ -272,6 +280,23 @@ export function GameRow({
               ✨ {RECOMMEND_FIT_LABELS[recommend]}
             </span>
           )}
+          {/* A pick mode makes the whole row a toggle, so the button steps aside then and an
+              added game just keeps a quiet mark. */}
+          {view === "wishlist" && purchaseEnabled ? (
+            pollMode ? (
+              inPurchase.has(item.appid) && (
+                <span className="rowPurchaseBtn added passive" title="구매 후보">
+                  <CartIcon added />
+                </span>
+              )
+            ) : (
+              <PurchaseToggle
+                className="rowPurchaseBtn"
+                added={inPurchase.has(item.appid)}
+                onToggle={() => onTogglePurchase(item.appid)}
+              />
+            )
+          ) : null}
         </div>
         {/* A loaded game with no genres just has none to show; only a game whose details haven't
             arrived says it's loading, until Steam has been asked and had nothing. */}
