@@ -7,6 +7,8 @@ import {
   type PlayStatus,
   type Rating,
   type StarRating,
+  type GameSelection,
+  type RowPurchase,
 } from "../types";
 import { scoreClass } from "../gameLogic";
 import { STATUS_LABELS, STATUS_COLORS, RATING_EMOJI } from "../constants";
@@ -23,13 +25,8 @@ export function CardCell({
   statusMap,
   ratingMap,
   starMap,
-  pollMode,
-  pollSelected,
-  onTogglePollSelect,
-  selectTitle,
-  purchaseEnabled,
-  inPurchase,
-  onTogglePurchase,
+  selection,
+  purchase,
 }: CellComponentProps<{
   items: Item[];
   games: Record<number, Game>;
@@ -38,15 +35,8 @@ export function CardCell({
   statusMap: Record<number, PlayStatus>;
   ratingMap: Record<number, Rating>;
   starMap: Record<number, StarRating>;
-  pollMode: boolean;
-  pollSelected: Set<number>;
-  onTogglePollSelect: (appid: number) => void;
-  // The pick checkbox serves both a poll's and the 룰렛's pick mode (never both at once).
-  selectTitle: string;
-  // 구매 후보 (wishlist only; false when no account's wishlist is loaded).
-  purchaseEnabled: boolean;
-  inPurchase: Set<number>;
-  onTogglePurchase: (appid: number) => void;
+  selection: GameSelection | null;
+  purchase: RowPurchase | null;
 }>) {
   const index = rowIndex * columnCount + columnIndex;
   const item = items[index];
@@ -119,40 +109,36 @@ export function CardCell({
       </div>
     </>
   );
-  const pollChecked = pollMode && pollSelected.has(item.appid);
+  const picked = !!selection?.selected.has(item.appid);
   return (
     <div style={style} className="cardCellOuter">
-      {pollMode && (
+      {selection && (
         // A sibling of the card body, not nested inside it - the whole card is one big link
-        // outside poll mode, so this has to sit on top as its own element to avoid a click on it
+        // outside a pick mode, so this has to sit on top as its own element to avoid a click on it
         // also triggering navigation.
         <label
-          className="pollSelectCheckCard"
-          title={selectTitle}
+          className="pickCheckCard"
+          title={selection.title}
           onClick={(e) => e.stopPropagation()}
         >
-          <input
-            type="checkbox"
-            checked={pollSelected.has(item.appid)}
-            onChange={() => onTogglePollSelect(item.appid)}
-          />
+          <input type="checkbox" checked={picked} onChange={() => selection.toggle(item.appid)} />
         </label>
       )}
       {/* Beside the card, not in it: outside pick modes the card is one big link. Hidden while
           picking - the card is a toggle then. */}
-      {view === "wishlist" && purchaseEnabled && !pollMode ? (
+      {purchase && !selection ? (
         <PurchaseToggle
           className="cardPurchaseBtn"
-          added={inPurchase.has(item.appid)}
-          onToggle={() => onTogglePurchase(item.appid)}
+          added={purchase.added.has(item.appid)}
+          onToggle={() => purchase.toggle(item.appid)}
         />
       ) : null}
-      {pollMode ? (
-        // In poll mode the card itself is just a big toggle target, not a store link - clicking
+      {selection ? (
+        // In a pick mode the card itself is just a big toggle target, not a store link - clicking
         // anywhere on it (not only the small checkbox) selects/deselects the candidate.
         <div
-          className={"card pollActive" + (pollChecked ? " pollSelected" : "")}
-          onClick={() => onTogglePollSelect(item.appid)}
+          className={"card picking" + (picked ? " picked" : "")}
+          onClick={() => selection.toggle(item.appid)}
         >
           {cardContent}
         </div>

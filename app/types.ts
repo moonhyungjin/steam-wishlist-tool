@@ -7,6 +7,16 @@ export type Item = {
   achievementStats?: boolean;
 };
 export type View = "wishlist" | "library";
+// A pick mode turns every row/card into a toggle - a poll's candidates or the 룰렛's, never both at
+// once; null when neither is on. Each feature keeps its own picks; this only carries what a row needs.
+export type GameSelection = {
+  mode: "poll" | "roulette";
+  selected: ReadonlySet<number>;
+  toggle: (appid: number) => void;
+  title: string;
+};
+// 구매 후보 as a wishlist row/card sees it; null on the library tab or with no account loaded.
+export type RowPurchase = { added: ReadonlySet<number>; toggle: (appid: number) => void };
 // The panels the toolbar's ⋯ menu opens above the list - at most one at a time.
 export type ToolbarPanel = "manual" | "country" | "sync" | "myPolls";
 export type Profile = {

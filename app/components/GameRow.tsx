@@ -11,6 +11,8 @@ import {
   type StarRating,
   type AchievementInfo,
   type ManualPlatform,
+  type GameSelection,
+  type RowPurchase,
 } from "../types";
 import {
   type RecommendFit,
@@ -62,13 +64,8 @@ export function GameRow({
   recommendFit,
   sortKey,
   steamId,
-  pollMode,
-  pollSelected,
-  onTogglePollSelect,
-  selectTitle,
-  purchaseEnabled,
-  inPurchase,
-  onTogglePurchase,
+  selection,
+  purchase,
 }: RowComponentProps<{
   items: Item[];
   games: Record<number, Game>;
@@ -95,15 +92,8 @@ export function GameRow({
   onSetManualPlaytime: (appid: number, hours: number | null) => void;
   recommendFit: Record<number, RecommendFit>;
   sortKey: SortKey | null;
-  pollMode: boolean;
-  pollSelected: Set<number>;
-  onTogglePollSelect: (appid: number) => void;
-  // The pick checkbox serves both a poll's and the 룰렛's pick mode (never both at once).
-  selectTitle: string;
-  // 구매 후보 (wishlist only; false when no account's wishlist is loaded).
-  purchaseEnabled: boolean;
-  inPurchase: Set<number>;
-  onTogglePurchase: (appid: number) => void;
+  selection: GameSelection | null;
+  purchase: RowPurchase | null;
 }>) {
   const item = items[index];
   const g = games[item.appid];
@@ -134,39 +124,36 @@ export function GameRow({
   // really is Steam-owned (just added by hand because it didn't come through the normal sync), so
   // the client launch is worth attempting the same as a genuinely-synced item.
   const tryLibrary = view === "library" && (!manual || manual === "steam");
-  const pollChecked = pollMode && pollSelected.has(item.appid);
-  // Shared by the cover and the title. In poll mode a click on either only picks the game (the
+  const picking = selection != null;
+  const picked = !!selection?.selected.has(item.appid);
+  // Shared by the cover and the title. In a pick mode a click on either only picks the game (the
   // row's handler below): this runs first, so without the early return a pick on the library tab
   // also tried steam:// and then opened the store page in a new tab.
   function onStoreLinkClick(e: React.MouseEvent) {
-    if (pollMode || !tryLibrary || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (picking || !tryLibrary || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     openLibraryOrStore(item.appid);
   }
   return (
     <article
-      className={"game" + (pollMode ? " pollActive" : "") + (pollChecked ? " pollSelected" : "")}
+      className={"game" + (picking ? " picking" : "") + (picked ? " picked" : "")}
       style={{ ...style, height: rowHeight - ROW_GAP }}
-      // While poll mode is on, clicking anywhere in the row toggles the checkbox instead of
+      // While a pick mode is on, clicking anywhere in the row toggles the checkbox instead of
       // following the cover/title links - preventDefault here cancels the nested <a>'s default
       // navigation even though the click originated on a descendant, since the default action is
       // tied to the event itself, not to whichever element's listener happens to call it.
       onClick={
-        pollMode
+        selection
           ? (e) => {
               e.preventDefault();
-              onTogglePollSelect(item.appid);
+              selection.toggle(item.appid);
             }
           : undefined
       }
     >
-      {pollMode && (
-        <label className="pollSelectCheck" title={selectTitle} onClick={(e) => e.stopPropagation()}>
-          <input
-            type="checkbox"
-            checked={pollSelected.has(item.appid)}
-            onChange={() => onTogglePollSelect(item.appid)}
-          />
+      {selection && (
+        <label className="pickCheck" title={selection.title} onClick={(e) => e.stopPropagation()}>
+          <input type="checkbox" checked={picked} onChange={() => selection.toggle(item.appid)} />
         </label>
       )}
       <div className="coverWrap">
@@ -281,11 +268,11 @@ export function GameRow({
             </span>
           )}
           {/* A pick mode makes the whole row a toggle, so the button steps aside then. */}
-          {view === "wishlist" && purchaseEnabled && !pollMode ? (
+          {purchase && !picking ? (
             <PurchaseToggle
               className="rowPurchaseBtn"
-              added={inPurchase.has(item.appid)}
-              onToggle={() => onTogglePurchase(item.appid)}
+              added={purchase.added.has(item.appid)}
+              onToggle={() => purchase.toggle(item.appid)}
             />
           ) : null}
         </div>
