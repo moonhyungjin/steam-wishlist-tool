@@ -1180,13 +1180,14 @@ export default function Wishlist() {
       persistTo(WISHLIST_CACHE_KEY, id, list, loaded);
       noteUnresolved(list, loaded);
       markRefreshed("wishlist");
+      // What wlGames holds from here on (only these merges change it during this load) - kept
+      // here so the cache write happens outside the state updater, which React may run in render.
+      let merged = loaded;
       const mergeLater = (cur: Record<number, Game>) => {
         if (!live()) return;
-        setWlGames((prev) => {
-          const merged = mergeGamesInto(prev, cur);
-          persistThrottled(WISHLIST_CACHE_KEY, id, list, merged);
-          return merged;
-        });
+        merged = mergeGamesInto(merged, cur);
+        setWlGames((prev) => mergeGamesInto(prev, cur));
+        persistThrottled(WISHLIST_CACHE_KEY, id, list, merged);
       };
       enrichMetacritic(appids, loaded, mergeLater).catch(() => {});
       // Scoped to currently-discounted games only - a full-price game's historical low isn't
