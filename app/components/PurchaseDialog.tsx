@@ -191,7 +191,11 @@ function PurchaseSheet({
             >
               모두 비우기
             </button>
-            <button type="button" className="purchaseSmallBtn" onClick={() => setConfirmClear(false)}>
+            <button
+              type="button"
+              className="purchaseSmallBtn"
+              onClick={() => setConfirmClear(false)}
+            >
               취소
             </button>
           </span>
@@ -258,7 +262,11 @@ function PurchaseSheet({
         </ul>
       )}
       {gone.length > 0 && (
-        <button type="button" className="purchaseSmallBtn" onClick={() => actions.removePurchase(gone)}>
+        <button
+          type="button"
+          className="purchaseSmallBtn"
+          onClick={() => actions.removePurchase(gone)}
+        >
           찜목록에서 빠진 {gone.length}개 정리
         </button>
       )}

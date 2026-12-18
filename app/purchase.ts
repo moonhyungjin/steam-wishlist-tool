@@ -192,7 +192,8 @@ export function summarize(
     }
   }
   sum.discountSum = sum.originalSum - sum.finalSum;
-  sum.discountRate = sum.originalSum > 0 ? Math.round((sum.discountSum / sum.originalSum) * 100) : 0;
+  sum.discountRate =
+    sum.originalSum > 0 ? Math.round((sum.discountSum / sum.originalSum) * 100) : 0;
   return sum;
 }
 

@@ -560,7 +560,7 @@ button:disabled {
 /* Flatter now that clicking anywhere on the card also toggles it - this is just a status
    indicator, not the only clickable target anymore, so it doesn't need its own prominent
    background pill to stay findable. */
-.pollSelectCheckCard {
+.pickCheckCard {
   position: absolute;
   top: 8px;
   left: 8px;
@@ -568,7 +568,7 @@ button:disabled {
   display: flex;
   cursor: pointer;
 }
-.pollSelectCheckCard input {
+.pickCheckCard input {
   width: 17px;
   height: 17px;
   accent-color: var(--accent);
@@ -1588,13 +1588,13 @@ button:disabled {
   /* .game becomes flex-direction:column above, so the checkbox (the row's first child) would
      otherwise land as its own full-width strip above the cover instead of overlapping it like the
      card-grid layout does - pull it out of flow and overlay it on the image corner instead. */
-  .pollSelectCheck {
+  .pickCheck {
     position: absolute;
     top: 8px;
     left: 8px;
     z-index: 2;
   }
-  .pollSelectCheck input {
+  .pickCheck input {
     filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
   }
   .info {
@@ -2105,12 +2105,12 @@ a.moreActionsItem {
   margin: 4px 0;
   background: var(--line);
 }
-.pollSelectCheck {
+.pickCheck {
   flex: none;
   display: flex;
   align-items: center;
 }
-.pollSelectCheck input {
+.pickCheck input {
   width: 18px;
   height: 18px;
   accent-color: var(--accent);
@@ -2119,17 +2119,17 @@ a.moreActionsItem {
 /* Gold border on the whole row/card once checked - the checkbox alone was easy to miss at a
    glance, especially once several items in a long list are selected. Same gold used for the "1위"
    poll-results badges elsewhere, so it reads consistently as "poll-related" throughout the app. */
-.game.pollActive,
-.card.pollActive {
+.game.picking,
+.card.picking {
   cursor: pointer;
 }
 /* border-color only, no inset box-shadow - the shadow version bit a visible 1px sliver out of the
    cover image's edge (it sits flush against the row/card boundary), since inset shadows paint
    just inside the border rather than only the border line itself. */
-.game.pollSelected {
+.game.picked {
   border-color: var(--amber);
 }
-.card.pollSelected {
+.card.picked {
   border-color: var(--amber);
 }
 .pollBar {

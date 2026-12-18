@@ -108,7 +108,10 @@ export function PurchaseBar({
         </span>
         <span className="purchaseBarText">
           <span className="purchaseBarLabel">
-            구매 후보 <span className="purchaseBarSel">선택 {summary.selected}/{summary.total}</span>
+            구매 후보{" "}
+            <span className="purchaseBarSel">
+              선택 {summary.selected}/{summary.total}
+            </span>
           </span>
           <strong className="purchaseBarSum">{money(summary.finalSum, currency)}</strong>
           {skipped > 0 && <span className="purchaseBarSkip">{skipped}개 제외</span>}

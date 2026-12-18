@@ -2,7 +2,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Grid, List } from "react-window";
 import { COUNTRIES, DEFAULT_COUNTRY, isSupportedCountry } from "./countries";
-import { type Item, type View, type Profile, type Game, type ToolbarPanel } from "./types";
+import {
+  type Item,
+  type View,
+  type Profile,
+  type Game,
+  type ToolbarPanel,
+  type GameSelection,
+  type RowPurchase,
+} from "./types";
 import {
   lowestPriceStatus,
   priceCeilingOptions,
@@ -346,11 +354,18 @@ export default function Wishlist() {
   } = usePoll(view, games, steamId, accountEpoch);
   const roulette = useRoulette(view, games, accountEpoch);
   const { roulettePicking, roulettePicked } = roulette;
-  // The list's pick checkboxes belong to whichever pick mode is on - never both at once.
-  const selectMode = roulettePicking || pollActiveForView;
-  const selectSet = roulettePicking ? roulettePicked : pollSelected;
-  const selectToggle = roulettePicking ? roulette.togglePick : togglePollSelect;
-  const selectTitle = roulettePicking ? "룰렛 후보로 추가" : "투표 후보로 추가";
+  // The list's pick checkboxes belong to whichever pick mode is on - never both at once (the
+  // toolbar disables each while the other is on). Picks themselves stay in each feature's hook.
+  const rouletteTogglePick = roulette.togglePick;
+  const selection = useMemo<GameSelection | null>(
+    () =>
+      roulettePicking
+        ? { mode: "roulette", selected: roulettePicked, toggle: rouletteTogglePick, title: "룰렛 후보로 추가" }
+        : pollActiveForView
+          ? { mode: "poll", selected: pollSelected, toggle: togglePollSelect, title: "투표 후보로 추가" }
+          : null,
+    [roulettePicking, roulettePicked, rouletteTogglePick, pollActiveForView, pollSelected, togglePollSelect],
+  );
   const loading = view === "wishlist" ? wlLoading : libLoading;
   const progress = view === "wishlist" ? wlProgress : libProgress;
   const error = view === "wishlist" ? wlError : libError;
@@ -466,7 +481,15 @@ export default function Wishlist() {
     () => summarize(purchase, wlGames, purchaseWishlist),
     [purchase, wlGames, purchaseWishlist],
   );
-  const togglePurchase = (appid: number) => purchaseState.togglePurchase(appid, wlGames[appid]);
+  // What a wishlist row/card needs of 구매 후보.
+  const togglePurchaseFor = purchaseState.togglePurchase;
+  const rowPurchase = useMemo<RowPurchase | null>(
+    () =>
+      view === "wishlist" && purchaseEnabled
+        ? { added: inPurchase, toggle: (appid) => togglePurchaseFor(appid, wlGames[appid]) }
+        : null,
+    [view, purchaseEnabled, inPurchase, togglePurchaseFor, wlGames],
+  );
   const priceCeilingCounts = useMemo(
     () =>
       priceCeilingOptions(currency).map((o) => ({
@@ -1465,13 +1488,8 @@ export default function Wishlist() {
                 recommendFit,
                 sortKey,
                 steamId,
-                pollMode: selectMode,
-                pollSelected: selectSet,
-                onTogglePollSelect: selectToggle,
-                selectTitle,
-                purchaseEnabled,
-                inPurchase,
-                onTogglePurchase: togglePurchase,
+                selection,
+                purchase: rowPurchase,
               }}
               style={{ height: listSize.height, width: "100%" }}
             />
@@ -1500,13 +1518,8 @@ export default function Wishlist() {
                     statusMap,
                     ratingMap,
                     starMap,
-                    pollMode: selectMode,
-                    pollSelected: selectSet,
-                    onTogglePollSelect: selectToggle,
-                    selectTitle,
-                    purchaseEnabled,
-                    inPurchase,
-                    onTogglePurchase: togglePurchase,
+                    selection,
+                    purchase: rowPurchase,
                   }}
                   style={{ height: listSize.height, width: "100%" }}
                 />
@@ -1515,7 +1528,7 @@ export default function Wishlist() {
           ) : null}
         </div>
         {/* Hidden while a pick mode is on: the rows are toggles then, and phones need the room. */}
-        {view === "wishlist" && purchaseEnabled && purchaseSummary.total > 0 && !selectMode && (
+        {rowPurchase && purchaseSummary.total > 0 && !selection && (
           <PurchaseBar
             summary={purchaseSummary}
             budget={purchaseBudget}
