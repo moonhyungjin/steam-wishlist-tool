@@ -2941,11 +2941,6 @@ a.pollBarBtn {
   background: var(--accent-strong);
   border-color: var(--accent);
 }
-.rowPurchaseBtn.passive,
-.cardPurchaseBtn.passive {
-  cursor: default;
-  pointer-events: none;
-}
 .cartIcon {
   flex: none;
 }

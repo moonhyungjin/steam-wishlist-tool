@@ -31,7 +31,7 @@ import {
 } from "../constants";
 import { GENRE_TASTE_ENABLED } from "../genres";
 import { StatusGlyph, CoverPlaceholder, StarGlyph, StarPicker } from "./Glyphs";
-import { CartIcon, PurchaseToggle } from "./Purchase";
+import { PurchaseToggle } from "./Purchase";
 const RECOMMEND_FIT_LABELS: Record<RecommendFit, string> = {
   good: "잘 맞음",
   mid: "보통",
@@ -280,22 +280,13 @@ export function GameRow({
               ✨ {RECOMMEND_FIT_LABELS[recommend]}
             </span>
           )}
-          {/* A pick mode makes the whole row a toggle, so the button steps aside then and an
-              added game just keeps a quiet mark. */}
-          {view === "wishlist" && purchaseEnabled ? (
-            pollMode ? (
-              inPurchase.has(item.appid) && (
-                <span className="rowPurchaseBtn added passive" title="구매 후보">
-                  <CartIcon added />
-                </span>
-              )
-            ) : (
-              <PurchaseToggle
-                className="rowPurchaseBtn"
-                added={inPurchase.has(item.appid)}
-                onToggle={() => onTogglePurchase(item.appid)}
-              />
-            )
+          {/* A pick mode makes the whole row a toggle, so the button steps aside then. */}
+          {view === "wishlist" && purchaseEnabled && !pollMode ? (
+            <PurchaseToggle
+              className="rowPurchaseBtn"
+              added={inPurchase.has(item.appid)}
+              onToggle={() => onTogglePurchase(item.appid)}
+            />
           ) : null}
         </div>
         {/* A loaded game with no genres just has none to show; only a game whose details haven't
