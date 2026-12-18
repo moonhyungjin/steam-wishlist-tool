@@ -11,7 +11,7 @@ import {
 import { scoreClass } from "../gameLogic";
 import { STATUS_LABELS, STATUS_COLORS, RATING_EMOJI } from "../constants";
 import { StatusGlyph, CoverPlaceholder, StarGlyph } from "./Glyphs";
-import { CartIcon, PurchaseToggle } from "./Purchase";
+import { PurchaseToggle } from "./Purchase";
 export function CardCell({
   columnIndex,
   rowIndex,
@@ -138,21 +138,14 @@ export function CardCell({
           />
         </label>
       )}
-      {/* Beside the card, not in it: outside pick modes the card is one big link. */}
-      {view === "wishlist" && purchaseEnabled ? (
-        pollMode ? (
-          inPurchase.has(item.appid) && (
-            <span className="cardPurchaseBtn added passive" title="구매 후보">
-              <CartIcon added />
-            </span>
-          )
-        ) : (
-          <PurchaseToggle
-            className="cardPurchaseBtn"
-            added={inPurchase.has(item.appid)}
-            onToggle={() => onTogglePurchase(item.appid)}
-          />
-        )
+      {/* Beside the card, not in it: outside pick modes the card is one big link. Hidden while
+          picking - the card is a toggle then. */}
+      {view === "wishlist" && purchaseEnabled && !pollMode ? (
+        <PurchaseToggle
+          className="cardPurchaseBtn"
+          added={inPurchase.has(item.appid)}
+          onToggle={() => onTogglePurchase(item.appid)}
+        />
       ) : null}
       {pollMode ? (
         // In poll mode the card itself is just a big toggle target, not a store link - clicking
