@@ -4,7 +4,14 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { PollButton } from "./PollButton";
 
-type PollCandidate = { appid: number; name: string; headerImage: string | null; price: string };
+type PollCandidate = {
+  appid: number;
+  name: string;
+  headerImage: string | null;
+  price: string;
+  genres?: string[];
+  reviewPositive?: number | null;
+};
 type PollData = {
   createdAt: number;
   question?: string;
@@ -101,7 +108,19 @@ export default function PollPage() {
         <div className="pollEmpty">{error}</div>
         <Link href="/" className="pollHomeLink">
           My Steam Wishlist 바로가기
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18" /></svg>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="9 6 15 12 9 18" />
+          </svg>
         </Link>
       </div>
     );
@@ -123,7 +142,19 @@ export default function PollPage() {
     <div className="pollPage">
       <Link href="/" className="pollHomeLink">
         My Steam Wishlist
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18" /></svg>
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="9 6 15 12 9 18" />
+        </svg>
       </Link>
       <h1 className="pollTitle">{data.question || "어떤 게임을 살까요?"}</h1>
       <p className="pollSubtitle">
@@ -137,41 +168,74 @@ export default function PollPage() {
           const pct = totalVotes ? Math.round((count / totalVotes) * 100) : 0;
           const isSelected = selected === c.appid;
           const isTop = showResults && maxVotes > 0 && count === maxVotes;
+          const meta = [c.price, c.reviewPositive != null ? `긍정 ${c.reviewPositive}%` : ""]
+            .filter(Boolean)
+            .join(" · ");
           return (
-            <button
-              key={c.appid}
-              type="button"
-              className={"pollCard" + (isSelected ? " selected" : "") + (isTop ? " top" : "")}
-              onClick={() => setSelected(c.appid)}
-              disabled={submitting}
-            >
-              <div className="pollCardImgWrap">
-                {c.headerImage ? (
-                  <img className="pollCardImg" src={c.headerImage} alt="" loading="lazy" />
-                ) : (
-                  <div className="pollCardImg pollCardImgPlaceholder" />
-                )}
-                {isTop && (
-                  <span className="pollTopBadge" title="현재 1위">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M6 2a2 2 0 0 0-2 2v18l8-5.5 8 5.5V4a2 2 0 0 0-2-2H6z" />
-                    </svg>
-                  </span>
-                )}
-              </div>
-              <div className="pollCardInfo">
-                <div className="pollCardName">{c.name}</div>
-                {c.price && <div className="pollCardPrice">{c.price}</div>}
-              </div>
-              {showResults && (
-                <div className="pollResultBar">
-                  <div className="pollResultFill" style={{ width: `${pct}%` }} />
-                  <span className="pollResultLabel">
-                    {pct}% · {count}표
-                  </span>
+            // The Steam link sits beside the card's button, not inside it: a link can't be nested
+            // in a button, and opening the store page shouldn't also pick the game.
+            <div key={c.appid} className="pollCardWrap">
+              <button
+                type="button"
+                className={"pollCard" + (isSelected ? " selected" : "") + (isTop ? " top" : "")}
+                onClick={() => setSelected(c.appid)}
+                disabled={submitting}
+              >
+                <div className="pollCardImgWrap">
+                  {c.headerImage ? (
+                    <img className="pollCardImg" src={c.headerImage} alt="" loading="lazy" />
+                  ) : (
+                    <div className="pollCardImg pollCardImgPlaceholder" />
+                  )}
+                  {isTop && (
+                    <span className="pollTopBadge" title="현재 1위">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M6 2a2 2 0 0 0-2 2v18l8-5.5 8 5.5V4a2 2 0 0 0-2-2H6z" />
+                      </svg>
+                    </span>
+                  )}
                 </div>
+                <div className="pollCardInfo">
+                  <div className="pollCardName">{c.name}</div>
+                  {meta && <div className="pollCardPrice">{meta}</div>}
+                  {c.genres && c.genres.length > 0 && (
+                    <div className="pollCardGenres">{c.genres.join(" · ")}</div>
+                  )}
+                </div>
+                {showResults && (
+                  <div className="pollResultBar">
+                    <div className="pollResultFill" style={{ width: `${pct}%` }} />
+                    <span className="pollResultLabel">
+                      {pct}% · {count}표
+                    </span>
+                  </div>
+                )}
+              </button>
+              {c.appid > 0 && (
+                <a
+                  className="pollSteamLink"
+                  href={`https://store.steampowered.com/app/${c.appid}/`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`${c.name} Steam 상점 페이지 열기`}
+                >
+                  Steam
+                  <svg
+                    width="10"
+                    height="10"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M7 17 17 7M8 7h9v9" />
+                  </svg>
+                </a>
               )}
-            </button>
+            </div>
           );
         })}
       </div>

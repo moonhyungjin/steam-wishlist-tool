@@ -27,6 +27,10 @@ export type PollCandidate = {
   name: string;
   headerImage: string | null;
   price: string;
+  // Up to 3 store tags and the Steam review score, so a voter can tell what each game is. Polls
+  // made before these existed have neither.
+  genres?: string[];
+  reviewPositive?: number | null;
 };
 export type PollData = {
   createdAt: number;
@@ -59,6 +63,16 @@ export async function POST(request: NextRequest) {
       name: String(c?.name ?? "").trim(),
       headerImage: typeof c?.headerImage === "string" ? c.headerImage : null,
       price: typeof c?.price === "string" ? c.price : "정보 없음",
+      genres: (Array.isArray(c?.genres) ? c.genres : [])
+        .filter((x): x is string => typeof x === "string" && x.trim() !== "")
+        .map((x) => x.trim().slice(0, 24))
+        .slice(0, 3),
+      reviewPositive:
+        Number.isInteger(c?.reviewPositive) &&
+        (c.reviewPositive as number) >= 0 &&
+        (c.reviewPositive as number) <= 100
+          ? (c.reviewPositive as number)
+          : null,
     }))
     .filter((c) => Number.isInteger(c.appid) && c.name)
     .slice(0, MAX_CANDIDATES);
