@@ -78,9 +78,6 @@ export function setSelected(s: PurchaseStore, appid: number, selected: boolean):
 export function setAllSelected(s: PurchaseStore, selected: boolean): PurchaseStore {
   return { ...s, items: s.items.map((e) => ({ ...e, selected })) };
 }
-export function clearCandidates(s: PurchaseStore): PurchaseStore {
-  return { ...s, items: [] };
-}
 export function setBudget(s: PurchaseStore, country: string, cents: number | null): PurchaseStore {
   const budgets = { ...s.budgets };
   if (cents != null && cents > 0) budgets[country] = Math.round(cents);
@@ -92,34 +89,40 @@ export function setBudget(s: PurchaseStore, country: string, cents: number | nul
 
 export type PurchaseStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-// One edit: applied to the newest copy, then written back. The newest copy is normally what's
-// stored (another tab may have changed it), but after a failed write (quota full, storage blocked)
-// the memory copy holds edits the stored one lacks - reading storage then would drop them. So
-// while `unsaved`, memory is the base, and the next successful write stores all of it.
+// One edit: applied to the newest copy, then written back. The newest copy is what's stored -
+// another tab may have changed it. A write can fail (quota full, storage blocked): the edits made
+// since are kept in `pending` and replayed, in order, over the stored copy at the next attempt, so
+// neither they nor what another tab saved meanwhile is lost. Each op must give the same result when
+// replayed (the hook fixes a toggle's add-or-remove on its first run). When storage can't even be
+// read, memory - which already holds the pending edits - is the base.
 // storage = null means "don't persist" (이 정보 저장 off).
+export type PurchaseOp = (s: PurchaseStore) => PurchaseStore;
 export function commitPurchase(
   storage: PurchaseStorage | null,
   key: string,
   memory: PurchaseStore,
-  unsaved: boolean,
-  op: (s: PurchaseStore) => PurchaseStore,
-): { store: PurchaseStore; saved: boolean } {
-  let base = memory;
-  if (storage && !unsaved)
-    try {
-      base = parsePurchaseStore(storage.getItem(key));
-    } catch {}
-  const store = op(base);
-  if (!storage) return { store, saved: true };
+  pending: PurchaseOp[],
+  op: PurchaseOp,
+): { store: PurchaseStore; pending: PurchaseOp[] } {
+  if (!storage) return { store: op(memory), pending: [] };
+  const ops = [...pending, op];
+  let store: PurchaseStore;
+  try {
+    store = replayPurchase(parsePurchaseStore(storage.getItem(key)), ops);
+  } catch {
+    store = op(memory);
+  }
   try {
     if (store.items.length || Object.keys(store.budgets).length)
       storage.setItem(key, JSON.stringify(store));
     else storage.removeItem(key);
-    return { store, saved: true };
+    return { store, pending: [] };
   } catch {
-    return { store, saved: false };
+    return { store, pending: ops };
   }
 }
+export const replayPurchase = (s: PurchaseStore, ops: PurchaseOp[]) =>
+  ops.reduce((x, f) => f(x), s);
 
 // --- prices ---
 

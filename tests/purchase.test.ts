@@ -99,26 +99,46 @@ describe("budget", () => {
 });
 
 describe("storage", () => {
-  it("a failed write keeps the newest list in memory and the next good write stores all of it", () => {
+  // Two tabs share one localStorage; `fullIn` says which one's writes currently fail.
+  function sharedStorage() {
     const data = new Map<string, string>();
-    let full = true;
-    const storage = {
+    const tab = (full: () => boolean) => ({
       getItem: (k: string) => data.get(k) ?? null,
       setItem: (k: string, v: string) => {
-        if (full) throw new DOMException("full", "QuotaExceededError");
+        if (full()) throw new DOMException("full", "QuotaExceededError");
         data.set(k, v);
       },
       removeItem: (k: string) => void data.delete(k),
-    };
-    const key = purchaseStorageKey("76561198000000001");
-    let r = commitPurchase(storage, key, EMPTY_PURCHASE, false, (s) => addCandidate(s, 1, 1));
-    expect(r.saved).toBe(false);
-    r = commitPurchase(storage, key, r.store, !r.saved, (s) => addCandidate(s, 2, 2));
-    expect(r.store.items.map((e) => e.appid)).toEqual([1, 2]); // was [2]: storage re-read
+    });
+    return { data, tab };
+  }
+  const key = purchaseStorageKey("76561198000000001");
+  const add = (appid: number) => (s: typeof EMPTY_PURCHASE) => addCandidate(s, appid, appid);
+
+  it("a failed write keeps its edits and the next good write stores all of them", () => {
+    const { data, tab } = sharedStorage();
+    let full = true;
+    const a = tab(() => full);
+    let r = commitPurchase(a, key, EMPTY_PURCHASE, [], add(1));
+    expect(r.pending).toHaveLength(1);
+    r = commitPurchase(a, key, r.store, r.pending, add(2));
+    expect(r.store.items.map((e) => e.appid)).toEqual([1, 2]);
     full = false;
-    r = commitPurchase(storage, key, r.store, !r.saved, (s) => s);
-    expect(r.saved).toBe(true);
-    expect(parsePurchaseStore(data.get(key)!).items).toHaveLength(2);
+    r = commitPurchase(a, key, r.store, r.pending, (s) => s);
+    expect(r.pending).toEqual([]);
+    expect(parsePurchaseStore(data.get(key)!).items.map((e) => e.appid)).toEqual([1, 2]);
+  });
+
+  it("retrying after a failed write keeps what another tab saved meanwhile", () => {
+    const { data, tab } = sharedStorage();
+    let aFull = true;
+    const a = tab(() => aFull);
+    const b = tab(() => false);
+    const ra = commitPurchase(a, key, EMPTY_PURCHASE, [], add(1));
+    commitPurchase(b, key, EMPTY_PURCHASE, [], add(2));
+    aFull = false;
+    commitPurchase(a, key, ra.store, ra.pending, (s) => s);
+    expect(parsePurchaseStore(data.get(key)!).items.map((e) => e.appid)).toEqual([2, 1]);
   });
 
   it("one key per account", () => {
