@@ -31,33 +31,33 @@ export function formatMoney(amount: number, currency: string): string {
   }
 }
 // The wishlist's "가격" filter: one price ceiling at a time, like the 할인 group's minimum. The steps
-// sit where store prices bunch up (indie / mid / full price), as round amounts per currency.
-export const PRICE_CEILINGS = ["free", "t1", "t2", "t3"] as const;
+// sit where store prices bunch up (cheap / indie / mid / full price), as round amounts per
+// currency. Free games pass every ceiling, so there's no separate "무료" step.
+export const PRICE_CEILINGS = ["t0", "t1", "t2", "t3"] as const;
 export type PriceCeiling = (typeof PRICE_CEILINGS)[number];
-const PRICE_STEPS: Record<string, [number, number, number]> = {
-  KRW: [10000, 30000, 50000],
-  USD: [10, 30, 50],
-  EUR: [10, 30, 50],
-  GBP: [10, 25, 45],
-  JPY: [1000, 3000, 5000],
-  CAD: [15, 40, 65],
-  AUD: [15, 45, 75],
-  PLN: [40, 120, 200],
-  BRL: [30, 100, 180],
-  CNY: [50, 150, 250],
-  INR: [300, 1000, 2000],
-  TWD: [300, 800, 1300],
+const PRICE_STEPS: Record<string, [number, number, number, number]> = {
+  KRW: [5000, 10000, 30000, 50000],
+  USD: [5, 10, 30, 50],
+  EUR: [5, 10, 30, 50],
+  GBP: [5, 10, 25, 45],
+  JPY: [500, 1000, 3000, 5000],
+  CAD: [7, 15, 40, 65],
+  AUD: [8, 15, 45, 75],
+  PLN: [20, 40, 120, 200],
+  BRL: [15, 30, 100, 180],
+  CNY: [25, 50, 150, 250],
+  INR: [150, 300, 1000, 2000],
+  TWD: [150, 300, 800, 1300],
 };
 export function priceCeilingOptions(currency: string): { id: PriceCeiling; label: string }[] {
   const steps = PRICE_STEPS[currency] ?? PRICE_STEPS.KRW;
   const label = (n: number) =>
-    currency === "KRW" ? `${n / 10000}만원 이하` : `${formatMoney(n, currency)} 이하`;
-  return [
-    { id: "free", label: "무료" },
-    { id: "t1", label: label(steps[0]) },
-    { id: "t2", label: label(steps[1]) },
-    { id: "t3", label: label(steps[2]) },
-  ];
+    currency !== "KRW"
+      ? `${formatMoney(n, currency)} 이하`
+      : n < 10000
+        ? `${n / 1000}천원 이하`
+        : `${n / 10000}만원 이하`;
+  return PRICE_CEILINGS.map((id, i) => ({ id, label: label(steps[i]) }));
 }
 // Current (after-discount) price; free-to-play games have no price option at all (priceValue
 // null), so isFree counts as 0. A game with no known price never passes a ceiling.
@@ -69,9 +69,8 @@ export function withinPriceCeiling(
   if (!g) return false;
   const cents = g.isFree ? 0 : g.priceValue;
   if (cents == null) return false;
-  if (ceiling === "free") return cents === 0;
   const steps = PRICE_STEPS[currency] ?? PRICE_STEPS.KRW;
-  return cents <= steps[PRICE_CEILINGS.indexOf(ceiling) - 1] * 100;
+  return cents <= steps[PRICE_CEILINGS.indexOf(ceiling)] * 100;
 }
 export function lowestPriceStatus(
   g: Pick<Game, "discountPercent" | "priceValue" | "lowestPrice"> | undefined,

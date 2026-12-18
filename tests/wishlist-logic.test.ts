@@ -434,6 +434,8 @@ describe("withinPriceCeiling", () => {
   const krw = (won: number | null, over: Partial<Game> = {}) =>
     game(1, { priceValue: won == null ? null : won * 100, ...over });
   it("compares the current price in cents against the currency's ceiling, inclusive", () => {
+    expect(withinPriceCeiling(krw(5000), "t0", "KRW")).toBe(true);
+    expect(withinPriceCeiling(krw(5500), "t0", "KRW")).toBe(false);
     expect(withinPriceCeiling(krw(10000), "t1", "KRW")).toBe(true);
     expect(withinPriceCeiling(krw(10100), "t1", "KRW")).toBe(false);
     expect(withinPriceCeiling(krw(10100), "t2", "KRW")).toBe(true);
@@ -442,12 +444,11 @@ describe("withinPriceCeiling", () => {
     expect(withinPriceCeiling(game(1, { priceValue: 999 }), "t1", "USD")).toBe(true);
   });
   it("free games pass every ceiling; games with no known price pass none", () => {
-    for (const c of ["free", "t1", "t3"] as const) {
+    for (const c of ["t0", "t1", "t3"] as const) {
       expect(withinPriceCeiling(krw(null, { isFree: true }), c, "KRW")).toBe(true);
       expect(withinPriceCeiling(krw(0), c, "KRW")).toBe(true);
       expect(withinPriceCeiling(krw(null), c, "KRW")).toBe(false);
       expect(withinPriceCeiling(undefined, c, "KRW")).toBe(false);
     }
-    expect(withinPriceCeiling(krw(5000), "free", "KRW")).toBe(false);
   });
 });
