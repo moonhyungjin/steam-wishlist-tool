@@ -31,6 +31,9 @@ export type Game = {
   price: string;
   initialPrice: string | null;
   priceValue: number | null;
+  // Regular (before-discount) price, same units as priceValue - sums for 구매 후보. Set whenever
+  // priceValue is; optional only for games built elsewhere (manual entries).
+  originalPriceValue?: number | null;
   discountPercent: number;
   discountEndDate: string | null;
   discountEndTimestamp: number | null;

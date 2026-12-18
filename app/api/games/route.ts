@@ -91,6 +91,10 @@ export async function GET(request: NextRequest) {
     const tagIds: number[] = (item.tagids ?? []).filter((id: number) => tagMap[id]).slice(0, 15);
     const genres = tagIds.map((id: number) => tagMap[id]);
     const finalPrice = opt ? Number(opt.final_price_in_cents) : null;
+    // Falls back to the current price if Steam leaves the regular one out (never NaN).
+    const originalRaw = Number(opt?.original_price_in_cents);
+    const originalPrice =
+      finalPrice == null ? null : Number.isFinite(originalRaw) ? originalRaw : finalPrice;
     // Steam's own flag, not inferred from price - a fully free-to-play game (CS2, Dota 2, ...)
     // has no best_purchase_option at all (nothing to buy), so finalPrice === 0 never even fires
     // for them; only a paid game temporarily priced at ₩0 would hit that path.
@@ -141,6 +145,7 @@ export async function GET(request: NextRequest) {
           : "가격 정보 없음",
       initialPrice: opt?.formatted_original_price ?? null,
       priceValue: finalPrice,
+      originalPriceValue: originalPrice,
       discountPercent: opt?.discount_pct ?? 0,
       discountEndDate: discountEndTimestamp
         ? new Date(discountEndTimestamp).toLocaleDateString("ko-KR", {

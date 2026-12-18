@@ -8,6 +8,11 @@ type MockGame = {
   priceValue: number | null; // Steam cents-scaled (10000 KRW = 1000000)
   discountPercent?: number;
   price?: string;
+  // Regular price; defaults to what the discount implies.
+  originalPriceValue?: number | null;
+  isFree?: boolean;
+  comingSoon?: boolean;
+  discountEndTimestamp?: number | null;
 };
 
 export function fullGame(g: MockGame) {
@@ -20,18 +25,29 @@ export function fullGame(g: MockGame) {
     genreIds: [19],
     releaseDate: "2024년 1월 1일",
     releaseTimestamp: 1704067200,
-    comingSoon: false,
+    comingSoon: g.comingSoon ?? false,
     releaseUnannounced: false,
     earlyAccess: false,
-    isFree: false,
+    isFree: g.isFree ?? false,
     price:
       g.price ??
       (g.priceValue == null ? "정보 없음" : `₩ ${(g.priceValue / 100).toLocaleString()}`),
     initialPrice: discountPercent ? "₩ 20,000" : null,
     priceValue: g.priceValue,
+    originalPriceValue:
+      g.originalPriceValue !== undefined
+        ? g.originalPriceValue
+        : g.priceValue == null
+          ? null
+          : Math.round(g.priceValue / (1 - discountPercent / 100)),
     discountPercent,
     discountEndDate: discountPercent ? "2030년 1월 1일" : null,
-    discountEndTimestamp: discountPercent ? 1893456000 : null,
+    discountEndTimestamp:
+      g.discountEndTimestamp !== undefined
+        ? g.discountEndTimestamp
+        : discountPercent
+          ? 1893456000
+          : null,
     reviewPositive: 90,
     koreanSupported: true,
     adultContent: false,
