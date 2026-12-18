@@ -3251,7 +3251,7 @@ a.pollBarBtn {
 }
 .purchaseItem {
   display: grid;
-  grid-template-columns: auto 64px minmax(0, 1fr) auto auto;
+  grid-template-columns: auto 40px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--space-sm);
   padding: var(--space-xs) var(--space-sm);
@@ -3268,10 +3268,11 @@ a.pollBarBtn {
   height: 16px;
   accent-color: var(--accent);
 }
+/* Square, cropped from the middle of the wide store header. */
 .purchaseThumb {
-  width: 64px;
-  height: 30px;
-  border-radius: 4px;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
   background: var(--panel);
   overflow: hidden;
 }
@@ -3426,12 +3427,12 @@ a.pollBarBtn {
     font-size: 12px;
   }
   .purchaseItem {
-    grid-template-columns: auto 52px minmax(0, 1fr) auto;
+    grid-template-columns: auto 48px minmax(0, 1fr) auto;
     grid-template-areas: "check thumb info remove" "check thumb store remove";
   }
   .purchaseItem .purchaseThumb {
-    width: 52px;
-    height: 24px;
+    width: 48px;
+    height: 48px;
   }
   .purchaseItemCheck {
     grid-area: check;
