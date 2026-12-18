@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
+// Feature styles kept out of globals.css; their order here is their cascade order.
+import "./styles/roulette.css";
+import "./styles/purchase.css";
 import { HOME_OG_IMAGE, SITE_URL } from "./siteMeta";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
