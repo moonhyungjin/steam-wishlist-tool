@@ -129,7 +129,7 @@ export default function PollPage() {
       <p className="pollSubtitle">
         {showResults
           ? "투표해주셔서 감사해요! 다른 게임을 고르고 다시 투표하기를 누르면 바꿀 수 있어요."
-          : "마음에 드는 게임을 고른 다음 투표하기를 눌러주세요."}
+          : "추천해주고 싶은 게임을 고른 다음 투표하기를 눌러주세요."}
       </p>
       <div className="pollList">
         {data.candidates.map((c) => {
