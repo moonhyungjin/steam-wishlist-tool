@@ -6,7 +6,7 @@ import { budgetStatus, type PriceState, type PurchaseSummary } from "../purchase
 // PurchaseDialog. This is the site's own list - every label avoids "장바구니에 담기"/"결제" wording so
 // nobody expects the games to show up in their real Steam cart.
 
-export function CartIcon({ added = false }: { added?: boolean }) {
+function CartIcon({ added = false }: { added?: boolean }) {
   return (
     <svg
       className="cartIcon"
