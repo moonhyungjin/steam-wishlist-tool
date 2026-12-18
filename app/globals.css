@@ -3059,6 +3059,12 @@ a.pollBarBtn {
   color: var(--text);
   box-shadow: -16px 0 48px rgba(0, 0, 0, 0.45);
 }
+/* Only the game list scrolls; the totals above and the Steam link below stay put. */
+.purchaseDialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .purchaseDialog::backdrop {
   background: rgba(5, 9, 14, 0.55);
 }
@@ -3067,8 +3073,12 @@ a.pollBarBtn {
   flex-direction: column;
   gap: var(--space-md);
   box-sizing: border-box;
-  min-height: 100%;
+  flex: 1;
+  min-height: 0;
   padding: var(--space-md) var(--space-md) var(--space-lg);
+}
+.purchaseBody > * {
+  flex: none;
 }
 .purchaseHead {
   display: flex;
@@ -3224,12 +3234,20 @@ a.pollBarBtn {
   display: inline-flex;
   gap: var(--space-xs);
 }
+.purchaseBody > .purchaseList {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
 .purchaseList {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
   margin: 0;
-  padding: 0;
+  padding: 0 2px 0 0;
   list-style: none;
 }
 .purchaseItem {
@@ -3377,15 +3395,25 @@ a.pollBarBtn {
   .purchaseDialog {
     width: 100vw;
     height: auto;
-    max-height: 88vh;
-    max-height: 88dvh;
+    max-height: 94vh;
+    max-height: 94dvh;
     margin: auto 0 0;
     border-left: none;
     border-top: 1px solid var(--line);
     border-radius: 14px 14px 0 0;
   }
   .purchaseBody {
-    padding-bottom: calc(var(--space-lg) + env(safe-area-inset-bottom));
+    gap: var(--space-sm);
+    padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom));
+  }
+  .purchaseTotals {
+    padding: var(--space-sm) var(--space-md);
+  }
+  .purchaseTotalRow.final strong {
+    font-size: 20px;
+  }
+  .purchaseFootNote {
+    font-size: 12px;
   }
   .purchaseItem {
     grid-template-columns: auto 52px minmax(0, 1fr) auto;
