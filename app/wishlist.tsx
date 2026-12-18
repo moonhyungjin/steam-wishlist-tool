@@ -137,11 +137,14 @@ export default function Wishlist() {
     adoptAchievements,
     currentAchievements,
     activeSyncIdRef,
+    activeId,
+    setActiveId,
   } = useSyncedData(steamId);
   // How the "Steam으로 로그인" round trip that brought the user back here went (see app/steamLink.ts).
   const [steamLinkResult, setSteamLinkResult] = useState<SteamLinkResult | null>(null);
+  // Confirms the sync record of the account on screen (the sync panel and banner), not the id box.
   function steamLogin() {
-    const id = steamId.trim();
+    const id = activeId;
     rememberSteamLinkReturn(id, view);
     return startSteamLogin(id);
   }
@@ -351,7 +354,7 @@ export default function Wishlist() {
     closePollMode,
     togglePollSelect,
     createPoll,
-  } = usePoll(view, games, steamId, accountEpoch);
+  } = usePoll(view, games, activeId, accountEpoch);
   const roulette = useRoulette(view, games, accountEpoch);
   const { roulettePicking, roulettePicked } = roulette;
   // The list's pick checkboxes belong to whichever pick mode is on - never both at once (the
@@ -926,7 +929,7 @@ export default function Wishlist() {
       // load this session is a *different* id (switched accounts without ever fetching the
       // restored one first), resetPerAccountStateIfIdChanged still recognizes it as a change
       // instead of treating the cached account's leftover data as unowned.
-      if (restoredId) activeSyncIdRef.current = restoredId;
+      if (restoredId) setActiveId(restoredId);
       if (restoredId) {
         fetchProfile(restoredId, () => activeSyncIdRef.current === restoredId, false);
         // Pulls in whatever another device already synced, on top of the localStorage restore
@@ -1375,7 +1378,7 @@ export default function Wishlist() {
         )}
         {view === "library" && openPanel === "sync" && (
           <SyncPanel
-            steamId={steamId.trim()}
+            steamId={activeId}
             link={syncLink}
             verified={syncVerified}
             onLink={linkSyncCode}
@@ -1385,7 +1388,7 @@ export default function Wishlist() {
           />
         )}
         {openPanel === "myPolls" && (
-          <MyPollsPanel steamId={steamId.trim()} onClose={() => setOpenPanel(null)} />
+          <MyPollsPanel steamId={activeId} onClose={() => setOpenPanel(null)} />
         )}
         {pollActiveForView && (
           <PollBar
@@ -1487,7 +1490,7 @@ export default function Wishlist() {
                 onSetManualPlaytime: setManualPlaytimeHours,
                 recommendFit,
                 sortKey,
-                steamId,
+                steamId: activeId,
                 selection,
                 purchase: rowPurchase,
               }}

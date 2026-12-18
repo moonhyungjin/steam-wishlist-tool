@@ -7,7 +7,8 @@ import { getSyncToken } from "./syncToken";
 export function usePoll(
   view: View,
   games: Record<number, Game>,
-  steamId: string,
+  // The account whose list is on screen (not the id box) - the poll is made under it.
+  ownerId: string,
   accountEpoch: number,
 ) {
   // Poll creation - pick a few games and get a login-free, shareable /poll/[pollId] link.
@@ -94,7 +95,7 @@ export function usePoll(
     const startedFor = epochRef.current;
     const stale = () => epochRef.current !== startedFor;
     try {
-      const owner = steamId.trim();
+      const owner = ownerId;
       const token = isSteamId64(owner) ? getSyncToken(owner) : null;
       const res = await fetch("/api/poll", {
         method: "POST",
