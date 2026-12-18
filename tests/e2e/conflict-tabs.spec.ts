@@ -117,12 +117,17 @@ test("the same game conflicting in two tabs keeps one entry: the later edit", as
   const { server, context, a, b } = await twoTabsWithConflicts(browser, 1);
   b.net.down = false;
   await online(b.page);
-  await expect.poll(() => keptConflicts(a.page)).toEqual(["statusMap:1"]);
-  const kept = await a.page.evaluate(() => {
-    const k = Object.keys(localStorage).find((x) => x.startsWith("syncConflict:"))!;
-    return JSON.parse(localStorage.getItem(k)!).value;
-  });
-  expect(kept).toBe("dropped"); // b's edit arrived last
+  // a's own conflict on that game is already stored: wait for b's to replace it.
+  await expect
+    .poll(() =>
+      a.page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((x) => x.startsWith("syncConflict:"))
+          .map((k) => JSON.parse(localStorage.getItem(k)!).value),
+      ),
+    )
+    .toEqual(["dropped"]); // b's edit arrived last
+  expect(await keptConflicts(a.page)).toEqual(["statusMap:1"]);
   expect(server.maps.statusMap[1]).toBe("incomplete");
   await context.close();
 });
