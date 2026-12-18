@@ -1,27 +1,19 @@
 "use client";
+import type { usePoll } from "../usePoll";
 import { CloseButton } from "./CloseButton";
 
-export function PollBar({
-  closePollMode,
-  createPoll,
-  pollCreating,
-  pollError,
-  pollLink,
-  pollListed,
-  pollSelected,
-  pollShowSelectedOnly,
-  setPollShowSelectedOnly,
-}: {
-  closePollMode: () => void;
-  createPoll: () => Promise<void>;
-  pollCreating: boolean;
-  pollError: string | null;
-  pollLink: string | null;
-  pollListed: boolean;
-  pollSelected: Set<number>;
-  pollShowSelectedOnly: boolean;
-  setPollShowSelectedOnly: React.Dispatch<React.SetStateAction<boolean>>;
-}) {
+export function PollBar({ poll }: { poll: ReturnType<typeof usePoll> }) {
+  const {
+    closePollMode,
+    createPoll,
+    pollCreating,
+    pollError,
+    pollLink,
+    pollListed,
+    pollSelected,
+    pollShowSelectedOnly,
+    setPollShowSelectedOnly,
+  } = poll;
   return (
     <div className="pollBar">
       {pollLink ? (
