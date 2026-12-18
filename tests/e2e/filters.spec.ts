@@ -3,7 +3,7 @@ import { loadLibrary, loadWishlist, mockApis, mockLibrary } from "./helpers";
 
 // genreIds 19 = 액션, 122 = RPG (both in GENRE_ALLOWLIST_IDS); mockApis' fullGame() hardcodes 액션,
 // so these tests override /api/games where they need different genres.
-async function mockGenreGames(page: Page) {
+async function mockGenreGames(page: Page, prices: Record<number, number | null> = {}) {
   await page.route("**/api/games**", (r) => {
     const mk = (appid: number, name: string, genre: string, id: number) => ({
       appid,
@@ -19,7 +19,7 @@ async function mockGenreGames(page: Page) {
       isFree: false,
       price: "₩ 10,000",
       initialPrice: null,
-      priceValue: 1000000,
+      priceValue: appid in prices ? prices[appid] : 1000000,
       discountPercent: 0,
       discountEndDate: null,
       discountEndTimestamp: null,
@@ -53,6 +53,22 @@ test("genre filter narrows to the picked genre", async ({ page }) => {
   await expect(page.getByText("Rpg One")).toHaveCount(0);
   await expect(page.getByText("Action One").first()).toBeVisible();
   await expect(page.getByText("Action Two").first()).toBeVisible();
+});
+
+test("price filter keeps games at or under the picked ceiling", async ({ page }) => {
+  await mockApis(page, base);
+  await mockGenreGames(page, { 1: 900000, 2: 2500000, 3: null });
+  await loadWishlist(page);
+  await expect(page.getByText("Rpg One").first()).toBeVisible();
+  await page.getByLabel(/^1만원 이하 \(/).check({ force: true });
+  await expect(page.getByText("Action One").first()).toBeVisible();
+  await expect(page.getByText("Action Two")).toHaveCount(0);
+  await expect(page.getByText("Rpg One")).toHaveCount(0);
+  await page.getByLabel(/^3만원 이하 \(2\)/).check({ force: true });
+  await expect(page.getByText("Action Two").first()).toBeVisible();
+  await expect(page.getByText("Rpg One")).toHaveCount(0);
+  await page.getByLabel(/^3만원 이하/).uncheck({ force: true });
+  await expect(page.getByText("Rpg One").first()).toBeVisible();
 });
 
 test.describe("library filters (status / rating / stars from synced data)", () => {

@@ -12,11 +12,13 @@ import {
   MANUAL_PLATFORM_LABELS,
 } from "../constants";
 import { GENRE_TASTE_ENABLED } from "../genres";
+import type { PriceCeiling } from "../gameLogic";
 import { StarRow } from "./Glyphs";
 import { FilterGroup } from "./FilterGroup";
 export function FilterPanel({
   filters,
   discountTierCounts,
+  priceCeilingCounts,
   genreCounts,
   genreTaste,
   koreanCounts,
@@ -28,6 +30,7 @@ export function FilterPanel({
 }: {
   filters: FilterState;
   discountTierCounts: { any: number; p50: number; p75: number };
+  priceCeilingCounts: { id: PriceCeiling; label: string; count: number }[];
   genreCounts: { id: number; name: string; count: number }[];
   genreTaste: { genreId: number; genre: string; games: number; affinity: number }[];
   koreanCounts: { supported: number; unsupported: number };
@@ -46,11 +49,13 @@ export function FilterPanel({
     excludeNotLowest,
     genreFilter,
     koreanFilter,
+    maxPrice,
     minDiscount,
     mobileFiltersOpen,
     platformFilter,
     ratingFilter,
     selectKoreanFilter,
+    selectMaxPrice,
     selectMinDiscount,
     selectSortKey,
     setExcludeComingSoon,
@@ -125,6 +130,23 @@ export function FilterPanel({
               />
               75% 이상 ({discountTierCounts.p75})
             </label>
+          </FilterGroup>
+          <FilterGroup
+            title="가격"
+            collapsed={collapsedGroups.has("price")}
+            onToggle={() => toggleGroup("price")}
+            activeCount={maxPrice ? 1 : 0}
+          >
+            {priceCeilingCounts.map((o) => (
+              <label key={o.id} className="sortCheck">
+                <input
+                  type="checkbox"
+                  checked={maxPrice === o.id}
+                  onChange={() => selectMaxPrice(o.id)}
+                />
+                {o.label} ({o.count})
+              </label>
+            ))}
           </FilterGroup>
           <FilterGroup
             title="정렬"

@@ -1,12 +1,13 @@
 "use client";
 import type { FilterState } from "../useFilterState";
-import type { GenreBreakdown } from "../gameLogic";
+import type { GenreBreakdown, PriceCeiling } from "../gameLogic";
 import { type View, type Profile } from "../types";
 import { AccountHeader } from "./AccountHeader";
 import { FilterPanel } from "./FilterPanel";
 export function Sidebar({
   filters,
   discountTierCounts,
+  priceCeilingCounts,
   error,
   formVisible,
   genreCounts,
@@ -40,6 +41,7 @@ export function Sidebar({
 }: {
   filters: FilterState;
   discountTierCounts: { any: number; p50: number; p75: number };
+  priceCeilingCounts: { id: PriceCeiling; label: string; count: number }[];
   error: string;
   formVisible: boolean;
   genreCounts: { id: number; name: string; count: number }[];
@@ -122,6 +124,7 @@ export function Sidebar({
       <FilterPanel
         filters={filters}
         discountTierCounts={discountTierCounts}
+        priceCeilingCounts={priceCeilingCounts}
         genreCounts={genreCounts}
         genreTaste={genreTaste}
         koreanCounts={koreanCounts}

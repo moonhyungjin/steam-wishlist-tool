@@ -1,6 +1,7 @@
 "use client";
 import { useLayoutEffect, useState } from "react";
 import { LIBRARY_SORT_OPTIONS, WISHLIST_SORT_OPTIONS } from "./constants";
+import { PRICE_CEILINGS, type PriceCeiling } from "./gameLogic";
 import type { ManualPlatform, PlayStatus, Rating, SortKey, StarRating } from "./types";
 
 // Every piece of "what the user has narrowed/sorted the list by" UI state, plus its toggles - kept
@@ -15,6 +16,11 @@ export function useFilterState() {
   const [minDiscount, setMinDiscount] = useState(0);
   function selectMinDiscount(v: number) {
     setMinDiscount((prev) => (prev === v ? 0 : v));
+  }
+  // null = no filter; otherwise only games at or under this ceiling (see PRICE_CEILINGS).
+  const [maxPrice, setMaxPrice] = useState<PriceCeiling | null>(null);
+  function selectMaxPrice(v: PriceCeiling) {
+    setMaxPrice((prev) => (prev === v ? null : v));
   }
   const [excludeEarlyAccess, setExcludeEarlyAccess] = useState(false);
   const [excludeComingSoon, setExcludeComingSoon] = useState(false);
@@ -48,7 +54,9 @@ export function useFilterState() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsMobile(mq.matches);
     if (mq.matches) {
-      setCollapsedGroups(new Set(["korean", "status", "star", "rating", "platform", "genre"]));
+      setCollapsedGroups(
+        new Set(["price", "korean", "status", "star", "rating", "platform", "genre"]),
+      );
     }
     const handleChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
     mq.addEventListener("change", handleChange);
@@ -94,6 +102,7 @@ export function useFilterState() {
     sortKey,
     nameQuery,
     minDiscount,
+    maxPrice,
     excludeEarlyAccess,
     excludeComingSoon,
     excludeNotLowest,
@@ -111,9 +120,11 @@ export function useFilterState() {
     const s = saved as Partial<Record<keyof typeof snapshot, unknown>>;
     const bool = (v: unknown) => v === true;
     const list = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
-    if ([...WISHLIST_SORT_OPTIONS, ...LIBRARY_SORT_OPTIONS].some((o) => o.value === s.sortKey)) setSortKey(s.sortKey as SortKey);
+    if ([...WISHLIST_SORT_OPTIONS, ...LIBRARY_SORT_OPTIONS].some((o) => o.value === s.sortKey))
+      setSortKey(s.sortKey as SortKey);
     if (typeof s.nameQuery === "string") setNameQuery(s.nameQuery);
     if (typeof s.minDiscount === "number") setMinDiscount(s.minDiscount);
+    if (PRICE_CEILINGS.some((c) => c === s.maxPrice)) setMaxPrice(s.maxPrice as PriceCeiling);
     setExcludeEarlyAccess(bool(s.excludeEarlyAccess));
     setExcludeComingSoon(bool(s.excludeComingSoon));
     setExcludeNotLowest(bool(s.excludeNotLowest));
@@ -135,6 +146,7 @@ export function useFilterState() {
     nameQuery,
     setNameQuery,
     minDiscount,
+    maxPrice,
     excludeEarlyAccess,
     setExcludeEarlyAccess,
     excludeComingSoon,
@@ -157,6 +169,7 @@ export function useFilterState() {
     platformFilter,
     selectSortKey,
     selectMinDiscount,
+    selectMaxPrice,
     selectKoreanFilter,
     toggleGroup,
     toggleGenre,
