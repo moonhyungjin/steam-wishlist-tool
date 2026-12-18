@@ -1364,7 +1364,7 @@ export default function Wishlist() {
         />
         {view === "library" && openPanel === "manual" && (
           <ManualAddPanel
-            country={countryRef.current}
+            country={country}
             onAdd={addManualGame}
             onClose={() => setOpenPanel(null)}
           />
