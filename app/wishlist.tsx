@@ -54,7 +54,8 @@ import { Toolbar } from "./components/Toolbar";
 import { PollBar } from "./components/PollBar";
 import { RouletteBar } from "./components/RouletteBar";
 import { RouletteDialog } from "./components/RouletteDialog";
-import { PurchaseBar, PurchaseDialog } from "./components/Purchase";
+import { PurchaseBar } from "./components/Purchase";
+import { PurchaseDialog } from "./components/PurchaseDialog";
 import { usePurchase } from "./usePurchase";
 import { summarize } from "./purchase";
 import { GameRow } from "./components/GameRow";
@@ -451,7 +452,7 @@ export default function Wishlist() {
   const currency = COUNTRIES.find((c) => c.code === country)?.currency ?? "KRW";
   // 구매 후보: kept per wishlist owner, in memory only when "이 정보 저장" is off.
   const purchaseState = usePurchase(wlOwnerId, rememberMe, country, currency);
-  const { purchase, inPurchase, purchaseBudget } = purchaseState;
+  const { purchase, inPurchase, purchaseBudget, purchaseUnsaved } = purchaseState;
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const purchaseEnabled = !!wlOwnerId;
   // Only a settled, loaded wishlist can say a candidate left it (an account switch or a reload
@@ -1519,6 +1520,7 @@ export default function Wishlist() {
             summary={purchaseSummary}
             budget={purchaseBudget}
             currency={currency}
+            unsaved={purchaseUnsaved}
             onOpen={() => setPurchaseOpen(true)}
           />
         )}
@@ -1530,13 +1532,11 @@ export default function Wishlist() {
           games={wlGames}
           wishlist={purchaseWishlist}
           ownerId={wlOwnerId}
+          country={country}
           currency={currency}
           budget={purchaseBudget}
-          onToggleSelect={purchaseState.selectPurchase}
-          onSelectAll={purchaseState.selectAllPurchase}
-          onRemove={purchaseState.removePurchase}
-          onClear={purchaseState.clearPurchase}
-          onSetBudget={purchaseState.setPurchaseBudget}
+          unsaved={purchaseUnsaved}
+          actions={purchaseState}
         />
       </main>
     </div>

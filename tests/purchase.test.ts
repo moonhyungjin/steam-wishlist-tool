@@ -5,6 +5,7 @@ import {
   EMPTY_PURCHASE,
   addCandidate,
   budgetStatus,
+  commitPurchase,
   endsSoon,
   parseBudgetInput,
   parsePurchaseStore,
@@ -98,6 +99,28 @@ describe("budget", () => {
 });
 
 describe("storage", () => {
+  it("a failed write keeps the newest list in memory and the next good write stores all of it", () => {
+    const data = new Map<string, string>();
+    let full = true;
+    const storage = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (full) throw new DOMException("full", "QuotaExceededError");
+        data.set(k, v);
+      },
+      removeItem: (k: string) => void data.delete(k),
+    };
+    const key = purchaseStorageKey("76561198000000001");
+    let r = commitPurchase(storage, key, EMPTY_PURCHASE, false, (s) => addCandidate(s, 1, 1));
+    expect(r.saved).toBe(false);
+    r = commitPurchase(storage, key, r.store, !r.saved, (s) => addCandidate(s, 2, 2));
+    expect(r.store.items.map((e) => e.appid)).toEqual([1, 2]); // was [2]: storage re-read
+    full = false;
+    r = commitPurchase(storage, key, r.store, !r.saved, (s) => s);
+    expect(r.saved).toBe(true);
+    expect(parsePurchaseStore(data.get(key)!).items).toHaveLength(2);
+  });
+
   it("one key per account", () => {
     expect(purchaseStorageKey("76561198000000001")).not.toBe(
       purchaseStorageKey("76561198000000002"),
