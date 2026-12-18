@@ -11,6 +11,7 @@ import {
 import { scoreClass } from "../gameLogic";
 import { STATUS_LABELS, STATUS_COLORS, RATING_EMOJI } from "../constants";
 import { StatusGlyph, CoverPlaceholder, StarGlyph } from "./Glyphs";
+import { CartIcon, PurchaseToggle } from "./Purchase";
 export function CardCell({
   columnIndex,
   rowIndex,
@@ -26,6 +27,9 @@ export function CardCell({
   pollSelected,
   onTogglePollSelect,
   selectTitle,
+  purchaseEnabled,
+  inPurchase,
+  onTogglePurchase,
 }: CellComponentProps<{
   items: Item[];
   games: Record<number, Game>;
@@ -39,6 +43,10 @@ export function CardCell({
   onTogglePollSelect: (appid: number) => void;
   // The pick checkbox serves both a poll's and the 룰렛's pick mode (never both at once).
   selectTitle: string;
+  // 구매 후보 (wishlist only; false when no account's wishlist is loaded).
+  purchaseEnabled: boolean;
+  inPurchase: Set<number>;
+  onTogglePurchase: (appid: number) => void;
 }>) {
   const index = rowIndex * columnCount + columnIndex;
   const item = items[index];
@@ -130,6 +138,22 @@ export function CardCell({
           />
         </label>
       )}
+      {/* Beside the card, not in it: outside pick modes the card is one big link. */}
+      {view === "wishlist" && purchaseEnabled ? (
+        pollMode ? (
+          inPurchase.has(item.appid) && (
+            <span className="cardPurchaseBtn added passive" title="구매 후보">
+              <CartIcon added />
+            </span>
+          )
+        ) : (
+          <PurchaseToggle
+            className="cardPurchaseBtn"
+            added={inPurchase.has(item.appid)}
+            onToggle={() => onTogglePurchase(item.appid)}
+          />
+        )
+      ) : null}
       {pollMode ? (
         // In poll mode the card itself is just a big toggle target, not a store link - clicking
         // anywhere on it (not only the small checkbox) selects/deselects the candidate.
