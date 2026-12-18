@@ -19,6 +19,7 @@ import {
 } from "./gameLogic";
 import {
   STAR_VALUES,
+  STATUS_LABELS,
   WISHLIST_CACHE_KEY,
   LIBRARY_CACHE_KEY,
   STEAM_ID_STORAGE_KEY,
@@ -45,10 +46,14 @@ import { useElementSize } from "./hooks";
 import { useFilterState } from "./useFilterState";
 import { useSyncedData } from "./useSyncedData";
 import { usePoll } from "./usePoll";
+import { useRoulette } from "./useRoulette";
+import { candidatesFrom } from "./roulette";
 import { useRefreshStamp } from "./useRefreshStamp";
 import { Sidebar } from "./components/Sidebar";
 import { Toolbar } from "./components/Toolbar";
 import { PollBar } from "./components/PollBar";
+import { RouletteBar } from "./components/RouletteBar";
+import { RouletteDialog } from "./components/RouletteDialog";
 import { GameRow } from "./components/GameRow";
 import { CardCell } from "./components/CardCell";
 import { CountryPanel } from "./components/CountryPanel";
@@ -327,6 +332,13 @@ export default function Wishlist() {
     togglePollSelect,
     createPoll,
   } = usePoll(view, games, steamId);
+  const roulette = useRoulette(view, games);
+  const { roulettePicking, roulettePicked } = roulette;
+  // The list's pick checkboxes belong to whichever pick mode is on - never both at once.
+  const selectMode = roulettePicking || pollActiveForView;
+  const selectSet = roulettePicking ? roulettePicked : pollSelected;
+  const selectToggle = roulettePicking ? roulette.togglePick : togglePollSelect;
+  const selectTitle = roulettePicking ? "룰렛 후보로 추가" : "투표 후보로 추가";
   const loading = view === "wishlist" ? wlLoading : libLoading;
   const progress = view === "wishlist" ? wlProgress : libProgress;
   const error = view === "wishlist" ? wlError : libError;
@@ -741,6 +753,26 @@ export default function Wishlist() {
         ratingFilter.length > 0 ||
         starFilter.length > 0 ||
         platformFilter.length > 0);
+  // The 룰렛's "지금 목록": what the list shows now, each game once (frozen at the first spin).
+  const rouletteListCandidates = useMemo(() => candidatesFrom(sortedItems), [sortedItems]);
+  function rouletteDetail(appid: number): string {
+    const g = games[appid];
+    if (view === "wishlist") {
+      if (!g) return "";
+      return [g.price, g.discountPercent > 0 ? `-${g.discountPercent}%` : ""]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    const item = items.find((i) => i.appid === appid);
+    const minutes = item?.playtimeMinutes ?? 0;
+    const status = statusMap[appid];
+    return [
+      minutes > 0 ? `${Math.round(minutes / 6) / 10}시간 플레이` : "아직 안 해본 게임",
+      status ? STATUS_LABELS[status] : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   const [listWrapRef, listSize] = useElementSize();
   const [layoutMode, setLayoutMode] = useState<"list" | "card">("list");
   // Set within the mount-hydration effect below when a remembered account exists but the current
@@ -1262,6 +1294,9 @@ export default function Wishlist() {
           moreActionsOpen={moreActionsOpen}
           moreActionsWrapRef={moreActionsWrapRef}
           pollActiveForView={pollActiveForView}
+          rouletteActive={roulette.rouletteOpen || roulettePicking}
+          roulettePicking={roulettePicking}
+          openRoulette={roulette.openRoulette}
           openPanel={openPanel}
           togglePanel={togglePanel}
           syncLocked={syncLink === "locked"}
@@ -1311,6 +1346,36 @@ export default function Wishlist() {
             setPollShowSelectedOnly={setPollShowSelectedOnly}
           />
         )}
+        {roulettePicking && (
+          <RouletteBar
+            count={roulettePicked.size}
+            onSpin={roulette.spinPicked}
+            onClear={roulette.clearPicks}
+            onClose={roulette.stopPicking}
+          />
+        )}
+        <RouletteDialog
+          open={roulette.rouletteOpen}
+          view={view}
+          phase={roulette.roulettePhase}
+          source={roulette.rouletteSource}
+          listCount={rouletteListCandidates.length}
+          pickedCount={roulettePicked.size}
+          remaining={roulette.rouletteRemaining}
+          winner={roulette.rouletteWinner}
+          reel={roulette.rouletteReel}
+          winnerIndex={roulette.rouletteWinnerIndex}
+          games={games}
+          manualPlatform={manualPlatform}
+          detailFor={rouletteDetail}
+          touch={isMobile}
+          onChooseSource={roulette.chooseSource}
+          onSpin={() => roulette.spin(rouletteListCandidates)}
+          onSpinWithoutWinner={roulette.spinWithoutWinner}
+          onStartPicking={roulette.startPicking}
+          onFinish={roulette.finishSpin}
+          onClose={roulette.closeRoulette}
+        />
         {(view === "library" || conflictCount > 0) && (
           <SyncBanner
             link={syncLink}
@@ -1369,9 +1434,10 @@ export default function Wishlist() {
                 recommendFit,
                 sortKey,
                 steamId,
-                pollMode: pollActiveForView,
-                pollSelected,
-                onTogglePollSelect: togglePollSelect,
+                pollMode: selectMode,
+                pollSelected: selectSet,
+                onTogglePollSelect: selectToggle,
+                selectTitle,
               }}
               style={{ height: listSize.height, width: "100%" }}
             />
@@ -1400,9 +1466,10 @@ export default function Wishlist() {
                     statusMap,
                     ratingMap,
                     starMap,
-                    pollMode: pollActiveForView,
-                    pollSelected,
-                    onTogglePollSelect: togglePollSelect,
+                    pollMode: selectMode,
+                    pollSelected: selectSet,
+                    onTogglePollSelect: selectToggle,
+                    selectTitle,
                   }}
                   style={{ height: listSize.height, width: "100%" }}
                 />

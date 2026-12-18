@@ -2665,3 +2665,224 @@ a.pollBarBtn {
 .moreActionsTag.warn {
   color: var(--amber);
 }
+
+/* ---- 룰렛 (slot-reel game picker) ---- */
+.rouletteDialog {
+  width: min(560px, calc(100vw - 24px));
+  max-width: none;
+  padding: 0;
+  margin: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--text);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+.rouletteDialog::backdrop {
+  background: rgba(5, 9, 14, 0.6);
+}
+.rouletteBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-md) var(--space-lg);
+}
+.rouletteHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.rouletteHead h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.rouletteSources {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-sm);
+}
+.rouletteSource {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+.rouletteSource.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+  color: var(--text);
+}
+.rouletteSourceCount {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.rouletteHint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.rouletteActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+}
+.rouletteSpinBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 20px;
+  background: var(--accent-strong);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: white;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.rouletteSpinBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.rouletteActions .pollBarBtnGhost:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* The reel: covers in a row behind a centre marker, faded at both ends. */
+.rouletteViewport {
+  position: relative;
+  overflow: hidden;
+  padding: var(--space-xs) 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+.rouletteStrip {
+  display: flex;
+  gap: 8px;
+  width: max-content;
+  will-change: transform;
+}
+.rouletteTile {
+  flex: none;
+  width: 176px;
+  height: 82px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.rouletteTile.won {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 2px var(--amber);
+}
+.rouletteTile img,
+.rouletteResultCover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+.rouletteNoImage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-xs);
+  text-align: center;
+}
+.rouletteNoImage span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3f7fb;
+  word-break: keep-all;
+}
+.rouletteMarker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--amber);
+  box-shadow: 0 0 8px var(--amber);
+}
+.rouletteResult {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.rouletteResultCard {
+  display: flex;
+  gap: var(--space-md);
+  align-items: center;
+}
+.rouletteResultCover {
+  flex: none;
+  width: 184px;
+  height: 86px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.rouletteResultInfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rouletteResultLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--amber);
+}
+.rouletteResultName {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 700;
+}
+.rouletteResultMeta {
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 900px) {
+  /* A bottom sheet on phones. */
+  .rouletteDialog {
+    width: 100vw;
+    margin: auto 0 0;
+    border-radius: 14px 14px 0 0;
+    border-bottom: none;
+  }
+  .rouletteTile {
+    width: 132px;
+    height: 62px;
+  }
+  .rouletteResultCard {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rouletteResultCover {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 460 / 215;
+  }
+  .rouletteActions > * {
+    flex: 1 1 auto;
+  }
+}

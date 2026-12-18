@@ -64,6 +64,7 @@ export function GameRow({
   pollMode,
   pollSelected,
   onTogglePollSelect,
+  selectTitle,
 }: RowComponentProps<{
   items: Item[];
   games: Record<number, Game>;
@@ -93,6 +94,8 @@ export function GameRow({
   pollMode: boolean;
   pollSelected: Set<number>;
   onTogglePollSelect: (appid: number) => void;
+  // The pick checkbox serves both a poll's and the 룰렛's pick mode (never both at once).
+  selectTitle: string;
 }>) {
   const item = items[index];
   const g = games[item.appid];
@@ -150,11 +153,7 @@ export function GameRow({
       }
     >
       {pollMode && (
-        <label
-          className="pollSelectCheck"
-          title="투표 후보로 추가"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <label className="pollSelectCheck" title={selectTitle} onClick={(e) => e.stopPropagation()}>
           <input
             type="checkbox"
             checked={pollSelected.has(item.appid)}

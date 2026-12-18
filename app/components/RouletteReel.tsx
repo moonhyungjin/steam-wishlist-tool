@@ -1,0 +1,128 @@
+"use client";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import type { Game } from "../types";
+
+const SPIN_MS = 3800;
+const REDUCED_MS = 300;
+
+// A game's cover, or - for a game with none (hand-added, not loaded yet) - its name on a colour
+// picked from its appid, so the same game always looks the same.
+export function RouletteCover({
+  appid,
+  game,
+  className,
+}: {
+  appid: number;
+  game: Game | undefined;
+  className: string;
+}) {
+  const name = game?.name ?? `Steam App ${appid}`;
+  if (game?.headerImage)
+    return (
+      <div className={className}>
+        <img src={game.headerImage} alt="" draggable={false} decoding="async" />
+      </div>
+    );
+  const hue = Math.abs(appid * 47) % 360;
+  return (
+    <div
+      className={className + " rouletteNoImage"}
+      style={{
+        background: `linear-gradient(135deg, hsl(${hue} 45% 32%), hsl(${(hue + 40) % 360} 45% 22%))`,
+      }}
+    >
+      <span>{name}</span>
+    </div>
+  );
+}
+
+// The slot reel: a row of covers that slides left fast and eases out with the winner under the
+// centre marker. One CSS transform transition (no per-frame React state); the winner was decided
+// before this mounts. A timer backs up transitionend, which doesn't fire in a hidden tab.
+export function RouletteReel({
+  tiles,
+  winnerIndex,
+  games,
+  spinning,
+  onDone,
+}: {
+  tiles: number[];
+  winnerIndex: number;
+  games: Record<number, Game>;
+  spinning: boolean;
+  onDone: () => void;
+}) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  });
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    const viewport = viewportRef.current;
+    const target = strip?.children[winnerIndex] as HTMLElement | undefined;
+    if (!strip || !viewport || !target) return;
+    const end = -(target.offsetLeft + target.offsetWidth / 2 - viewport.clientWidth / 2);
+    strip.style.transition = "none";
+    if (!spinning) {
+      // Skipped or finished: rest on the winner.
+      strip.style.transform = `translateX(${end}px)`;
+      return;
+    }
+    strip.style.transform = "translateX(0px)";
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const ms = reduce ? REDUCED_MS : SPIN_MS;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      onDoneRef.current();
+    };
+    const go = () => {
+      if (stopped) return;
+      strip.style.transition = `transform ${ms}ms cubic-bezier(0.12, 0.8, 0.18, 1)`;
+      strip.style.transform = `translateX(${end}px)`;
+      strip.addEventListener("transitionend", finish, { once: true });
+      timer = setTimeout(finish, ms + 400);
+    };
+    // Wait (briefly) for the covers seen first and the winner's, so the reel doesn't start on
+    // empty frames - the rest load while it moves.
+    const urls = [tiles[winnerIndex], ...tiles.slice(0, 6)]
+      .map((id) => games[id]?.headerImage)
+      .filter((u): u is string => !!u);
+    const loads = urls.map((u) => {
+      const img = new Image();
+      img.src = u;
+      return img.decode().catch(() => {});
+    });
+    Promise.race([Promise.all(loads), new Promise((r) => setTimeout(r, 800))]).then(() =>
+      requestAnimationFrame(() => requestAnimationFrame(go)),
+    );
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      strip.removeEventListener("transitionend", finish);
+    };
+    // games only supplies image urls; a reload mid-spin mustn't restart the reel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tiles, winnerIndex, spinning]);
+
+  return (
+    <div className="rouletteViewport" ref={viewportRef} aria-hidden="true">
+      <div className="rouletteStrip" ref={stripRef}>
+        {tiles.map((id, i) => (
+          <RouletteCover
+            key={i}
+            appid={id}
+            game={games[id]}
+            className={"rouletteTile" + (!spinning && i === winnerIndex ? " won" : "")}
+          />
+        ))}
+      </div>
+      <i className="rouletteMarker" />
+    </div>
+  );
+}
