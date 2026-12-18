@@ -114,3 +114,33 @@ describe("/api/my-polls", () => {
     expect(store.has(redisKeys.authTokens(OWNER))).toBe(false);
   });
 });
+
+describe("/api/poll POST candidate details", () => {
+  it("keeps up to 3 genre names and a 0-100 review score; drops anything else", async () => {
+    const res = await POST(
+      new NextRequest("http://localhost/api/poll", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          candidates: [
+            {
+              appid: 1,
+              name: "A",
+              price: "",
+              genres: ["액션", " ", 5, "RPG", "인디", "캐주얼"],
+              reviewPositive: 92,
+            },
+            { appid: 2, name: "B", price: "", genres: "액션", reviewPositive: 140 },
+          ],
+        }),
+      }),
+    );
+    const { pollId } = await res.json();
+    const saved = store.get(redisKeys.poll(pollId)) as { candidates: Record<string, unknown>[] };
+    expect(saved.candidates[0]).toMatchObject({
+      genres: ["액션", "RPG", "인디"],
+      reviewPositive: 92,
+    });
+    expect(saved.candidates[1]).toMatchObject({ genres: [], reviewPositive: null });
+  });
+});

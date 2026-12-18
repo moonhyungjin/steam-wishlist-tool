@@ -1908,6 +1908,42 @@ button:disabled {
   font-size: 12px;
   color: var(--muted);
 }
+.pollCardGenres {
+  /* clear of .pollResultLabel, which sits at the card's bottom right once results show */
+  margin-right: 22px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Holds the card button and, beside it, its Steam link (see the poll page) - the wrapper is what
+   sits in .pollList, so it passes the full row/cell size on to the button. */
+.pollCardWrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+/* Over the thumbnail's bottom-left corner, clear of the title and the result label. */
+.pollSteamLink {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 100px;
+  border: 1px solid var(--line);
+  background: rgba(10, 15, 22, 0.75);
+  color: var(--text);
+  font-size: 11px;
+  text-decoration: none;
+}
+.pollSteamLink:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .pollResultBar {
   position: absolute;
   inset: 0;
