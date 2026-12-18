@@ -160,6 +160,7 @@ export default function Wishlist() {
   // back either - and a sign-in notice about the previous account. Whichever way the account
   // changes: an id typed in, or a Steam sign-in (which then shows its own notice).
   function clearForAccountChange(id: string) {
+    setAccountEpoch((n) => n + 1);
     setProfile(null);
     setProfileError("");
     setSignInNotice(null);
@@ -188,6 +189,9 @@ export default function Wishlist() {
           localStorage.removeItem(key);
       } catch {}
   }
+  // Bumped on every real account switch (not while an id is being typed): poll and 룰렛 state
+  // from the previous account is dropped when it changes.
+  const [accountEpoch, setAccountEpoch] = useState(0);
   const resetForAccount = (id: string) =>
     resetPerAccountStateIfIdChanged(id, () => clearForAccountChange(id));
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -338,8 +342,8 @@ export default function Wishlist() {
     closePollMode,
     togglePollSelect,
     createPoll,
-  } = usePoll(view, games, steamId);
-  const roulette = useRoulette(view, games);
+  } = usePoll(view, games, steamId, accountEpoch);
+  const roulette = useRoulette(view, games, accountEpoch);
   const { roulettePicking, roulettePicked } = roulette;
   // The list's pick checkboxes belong to whichever pick mode is on - never both at once.
   const selectMode = roulettePicking || pollActiveForView;
