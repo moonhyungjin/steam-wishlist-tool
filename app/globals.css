@@ -2956,6 +2956,7 @@ a.pollBarBtn {
   gap: var(--space-sm);
   width: 100%;
   height: auto;
+  min-height: 52px;
   padding: var(--space-sm) var(--space-md);
   background: var(--panel);
   border: 1px solid var(--line);
@@ -3357,7 +3358,14 @@ a.pollBarBtn {
     padding-bottom: env(safe-area-inset-bottom);
   }
   .purchaseBarBtn {
-    padding: var(--space-xs) var(--space-sm);
+    min-height: 56px;
+    padding: var(--space-sm) var(--space-md);
+  }
+  .purchaseBarSum {
+    font-size: 18px;
+  }
+  .purchaseBarMore {
+    font-size: 14px;
   }
   /* One line on a phone: the icon and its badge already say what this is. */
   .purchaseBarLabel {
