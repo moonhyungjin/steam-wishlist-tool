@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { Game } from "../types";
 
-const SPIN_MS = 3800;
+const SPIN_MS = 6800;
 const REDUCED_MS = 300;
 
 // A game's cover, or - for a game with none (hand-added, not loaded yet) - its name on a colour
@@ -55,6 +55,7 @@ export function RouletteReel({
   const viewportRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const onDoneRef = useRef(onDone);
+  const stopAtRef = useRef(0);
   useEffect(() => {
     onDoneRef.current = onDone;
   });
@@ -63,7 +64,12 @@ export function RouletteReel({
     const viewport = viewportRef.current;
     const target = strip?.children[winnerIndex] as HTMLElement | undefined;
     if (!strip || !viewport || !target) return;
-    const end = -(target.offsetLeft + target.offsetWidth / 2 - viewport.clientWidth / 2);
+    const centre = -(target.offsetLeft + target.offsetWidth / 2 - viewport.clientWidth / 2);
+    // The spin stops somewhere inside the winner's tile, not dead centre, so the last tiles crawl
+    // past the marker and the stop could still look like it might tip over. Visual only.
+    // Kept so the result screen rests exactly where the spin stopped instead of snapping to centre.
+    if (spinning) stopAtRef.current = (Math.random() - 0.5) * target.offsetWidth * 0.7;
+    const end = centre + stopAtRef.current;
     strip.style.transition = "none";
     if (!spinning) {
       // Skipped or finished: rest on the winner.
@@ -83,7 +89,7 @@ export function RouletteReel({
     };
     const go = () => {
       if (stopped) return;
-      strip.style.transition = `transform ${ms}ms cubic-bezier(0.12, 0.8, 0.18, 1)`;
+      strip.style.transition = `transform ${ms}ms cubic-bezier(0.1, 0.7, 0.08, 1)`;
       strip.style.transform = `translateX(${end}px)`;
       strip.addEventListener("transitionend", finish, { once: true });
       timer = setTimeout(finish, ms + 400);

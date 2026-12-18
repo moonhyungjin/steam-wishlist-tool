@@ -35,8 +35,8 @@ export function drawWinner(
   return left.length ? left[rand(left.length)] : null;
 }
 
-export const REEL_LENGTH = 32;
-export const REEL_WINNER_INDEX = 26;
+export const REEL_LENGTH = 48;
+export const REEL_WINNER_INDEX = 42;
 
 // The tiles the reel scrolls through: the winner at REEL_WINNER_INDEX, every other tile a random
 // candidate. Fillers prefer games that have a cover (more fun to watch), never repeat the tile
@@ -57,13 +57,13 @@ export function buildReel(
       continue;
     }
     const nearWinner = Math.abs(i - REEL_WINNER_INDEX) === 1;
-    let pick = fill[rand(fill.length)];
-    for (let tries = 0; tries < 12; tries++) {
-      const bad = pick === tiles[i - 1] || (nearWinner && pick === winner);
-      if (!bad) break;
-      pick = fill[rand(fill.length)];
-    }
-    tiles.push(pick);
+    // Keeping the winner off its own neighbours outranks avoiding a repeat: with two games the
+    // two rules can't both hold, and a doubled filler beside the winner reads better.
+    const notWinner = nearWinner ? fill.filter((p) => p !== winner) : fill;
+    const base = notWinner.length ? notWinner : fill;
+    const fresh = base.filter((p) => p !== tiles[i - 1]);
+    const from = fresh.length ? fresh : base;
+    tiles.push(from[rand(from.length)]);
   }
   return tiles;
 }

@@ -2869,6 +2869,10 @@ a.pollBarBtn {
     border-radius: 14px 14px 0 0;
     border-bottom: none;
   }
+  /* The phone-wide button height (44px) would crush the two-line source buttons. */
+  .rouletteSource {
+    height: auto;
+  }
   .rouletteTile {
     width: 132px;
     height: 62px;
