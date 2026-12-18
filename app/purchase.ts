@@ -88,6 +88,39 @@ export function setBudget(s: PurchaseStore, country: string, cents: number | nul
   return { ...s, budgets };
 }
 
+// --- saving ---
+
+export type PurchaseStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+// One edit: applied to the newest copy, then written back. The newest copy is normally what's
+// stored (another tab may have changed it), but after a failed write (quota full, storage blocked)
+// the memory copy holds edits the stored one lacks - reading storage then would drop them. So
+// while `unsaved`, memory is the base, and the next successful write stores all of it.
+// storage = null means "don't persist" (이 정보 저장 off).
+export function commitPurchase(
+  storage: PurchaseStorage | null,
+  key: string,
+  memory: PurchaseStore,
+  unsaved: boolean,
+  op: (s: PurchaseStore) => PurchaseStore,
+): { store: PurchaseStore; saved: boolean } {
+  let base = memory;
+  if (storage && !unsaved)
+    try {
+      base = parsePurchaseStore(storage.getItem(key));
+    } catch {}
+  const store = op(base);
+  if (!storage) return { store, saved: true };
+  try {
+    if (store.items.length || Object.keys(store.budgets).length)
+      storage.setItem(key, JSON.stringify(store));
+    else storage.removeItem(key);
+    return { store, saved: true };
+  } catch {
+    return { store, saved: false };
+  }
+}
+
 // --- prices ---
 
 // Why a candidate is or isn't in the totals. Checked in this order:

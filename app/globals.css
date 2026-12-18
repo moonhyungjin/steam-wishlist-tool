@@ -3455,3 +3455,19 @@ a.pollBarBtn {
     height: 34px;
   }
 }
+.purchaseBarUnsaved {
+  color: var(--bad);
+  font-size: 12px;
+}
+.purchaseUnsaved {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--bad);
+  border-radius: 8px;
+  color: var(--bad);
+  font-size: 13px;
+  word-break: keep-all;
+}
