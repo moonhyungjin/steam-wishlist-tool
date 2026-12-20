@@ -347,6 +347,8 @@ export function GameRow({
                 const status = lowestPriceStatus(g);
                 const atLow = status === "at-low";
                 const noData = status === "no-data";
+                // On sale but no answer yet (still loading, or ITAD couldn't be asked this time).
+                const unchecked = status === "unchecked";
                 const notAtLow = status === "not-at-low";
                 return (
                   <span
@@ -358,7 +360,9 @@ export function GameRow({
                           ? " noPriceData"
                           : notAtLow
                             ? " notLowestPrice"
-                            : "")
+                            : unchecked
+                              ? " lowestUnchecked"
+                              : "")
                     }
                     title={
                       atLow
@@ -367,10 +371,12 @@ export function GameRow({
                           ? "IsThereAnyDeal에 이 게임의 가격 기록 없음"
                           : notAtLow
                             ? `스팀 역대 최저가 아님 (역대 최저 ${formatMoney(lowestPrice!.amount, lowestPrice!.currency)})`
-                            : undefined
+                            : unchecked
+                              ? "역대 최저가를 아직 확인하지 못했어요 (새로고침하면 다시 확인해요)"
+                              : undefined
                     }
                   >
-                    {atLow ? "🏷️ " : noData ? "❔ " : notAtLow ? "❌ " : ""}
+                    {atLow ? "🏷️ " : noData || unchecked ? "❔ " : notAtLow ? "❌ " : ""}
                     {g.price}
                   </span>
                 );

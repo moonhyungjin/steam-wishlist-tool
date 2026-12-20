@@ -59,9 +59,10 @@ export const CHUNK = 200;
 // server-side (most of a chunk resolves from cache instantly - only genuine cache misses hit the
 // slow/fragile live-fetch path, which the route itself caps separately at 20 per request).
 export const META_CHUNK = 100;
-// /api/lowestprice caps at 200 appids/request (its own limit), but a smaller chunk here keeps
-// progress updates from arriving in one giant jump on huge wishlists.
-export const LOWPRICE_CHUNK = 100;
+// /api/lowestprice looks up at most 40 uncached games per request (REFRESH_BATCH_CAP in its route)
+// and leaves the rest out of its answer - a bigger chunk left most of a large sale unchecked until
+// the next load. 40 per request lets one load check them all.
+export const LOWPRICE_CHUNK = 40;
 export const WISHLIST_CACHE_KEY = "wishlist:cache";
 export const LIBRARY_CACHE_KEY = "library:cache";
 // One shared identity across both tabs - switching between 찜목록/라이브러리 stays on the same
