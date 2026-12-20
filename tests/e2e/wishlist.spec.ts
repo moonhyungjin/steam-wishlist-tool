@@ -26,6 +26,41 @@ test("lowest-price markers show only on discounted games", async ({ page }) => {
   );
 });
 
+test("one load checks every discounted game's low, and one never answered shows ❔", async ({
+  page,
+}) => {
+  const games = Array.from({ length: 61 }, (_, i) => ({
+    appid: 100 + i,
+    name: `Sale ${i}`,
+    priceValue: 1000000,
+    discountPercent: 50,
+  }));
+  await mockApis(page, games);
+  // Like the real route: at most 40 lookups per request, the rest left out of the answer; 160 is
+  // never answered (ITAD unreachable for it).
+  await page.route("**/api/lowestprice**", (r) => {
+    const ids = new URL(r.request().url()).searchParams.get("appids")!.split(",").map(Number);
+    const prices: Record<number, unknown> = {};
+    for (const id of ids.slice(0, 40))
+      if (id !== 160)
+        prices[id] = { amount: 5000, currency: "KRW", cut: 50, shop: "Steam", timestamp: null };
+    return r.fulfill({ json: { prices, configured: true } });
+  });
+  await loadWishlist(page);
+  await expect(page.locator(".chip.notLowestPrice").first()).toBeVisible();
+  // Only 160 is left without an answer - scroll through the virtual list to see every row.
+  const unchecked = new Set<string>();
+  const list = page.locator(".gameList");
+  for (let y = 0; y < 61 * 200; y += 400) {
+    await list.evaluate((el, top) => el.scrollTo(0, top), y);
+    for (const t of await page
+      .locator("article.game:has(.chip.lowestUnchecked) h3")
+      .allTextContents())
+      unchecked.add(t.trim());
+  }
+  expect([...unchecked]).toEqual(["Sale 60"]);
+});
+
 test("a game whose sale ended drops its marker after a refresh (stale-low regression)", async ({
   page,
 }) => {

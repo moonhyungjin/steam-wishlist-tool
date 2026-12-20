@@ -1295,10 +1295,11 @@ button:disabled {
   border: 1px solid var(--gold);
   padding: 0 7px 0 3px;
 }
-/* Marks the price chip when ITAD was actually checked and confirmed it has no Steam price
-   history for this game - distinct from simply not being checked yet, but deliberately muted
-   (not an alarm color) since "no data" isn't a problem, just a gap. */
-.chip.noPriceData {
+/* Marks the price chip when there's no Steam low to compare with: ITAD has no price history for
+   this game (noPriceData), or it couldn't be asked yet (lowestUnchecked) - the tooltip says which.
+   Deliberately muted (not an alarm color) since it isn't a problem, just a gap. */
+.chip.noPriceData,
+.chip.lowestUnchecked {
   background: transparent;
   border: 1px dashed var(--line);
   color: var(--muted);
