@@ -37,8 +37,11 @@ export function RouletteCover({
 }
 
 // The slot reel: a row of covers that slides left fast and eases out with the winner under the
-// centre marker. One CSS transform transition (no per-frame React state); the winner was decided
-// before this mounts. A timer backs up transitionend, which doesn't fire in a hidden tab.
+// centre marker. One transform animation with explicit start and end (no per-frame React state);
+// the winner was decided before this mounts. Not a CSS transition: on a reel that was just mounted
+// (the first spin of a session) the browser can miss its start position and jump straight
+// to the end, leaving the reel still until the timer ends the spin. A timer backs up the
+// animation's end, which a hidden tab may hold back.
 export function RouletteReel({
   tiles,
   winnerIndex,
@@ -81,6 +84,7 @@ export function RouletteReel({
     const ms = reduce ? REDUCED_MS : SPIN_MS;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let anim: Animation | undefined;
     const finish = () => {
       if (stopped) return;
       stopped = true;
@@ -89,9 +93,13 @@ export function RouletteReel({
     };
     const go = () => {
       if (stopped) return;
-      strip.style.transition = `transform ${ms}ms cubic-bezier(0.1, 0.7, 0.08, 1)`;
+      // Rests at the end once the animation is over (or cancelled by 건너뛰기).
       strip.style.transform = `translateX(${end}px)`;
-      strip.addEventListener("transitionend", finish, { once: true });
+      anim = strip.animate(
+        [{ transform: "translateX(0px)" }, { transform: `translateX(${end}px)` }],
+        { duration: ms, easing: "cubic-bezier(0.1, 0.7, 0.08, 1)" },
+      );
+      anim.finished.then(finish, () => {});
       timer = setTimeout(finish, ms + 400);
     };
     // Wait (briefly) for the covers seen first and the winner's, so the reel doesn't start on
@@ -105,12 +113,12 @@ export function RouletteReel({
       return img.decode().catch(() => {});
     });
     Promise.race([Promise.all(loads), new Promise((r) => setTimeout(r, 800))]).then(() =>
-      requestAnimationFrame(() => requestAnimationFrame(go)),
+      requestAnimationFrame(go),
     );
     return () => {
       stopped = true;
       clearTimeout(timer);
-      strip.removeEventListener("transitionend", finish);
+      anim?.cancel();
     };
     // games only supplies image urls; a reload mid-spin mustn't restart the reel.
     // eslint-disable-next-line react-hooks/exhaustive-deps
