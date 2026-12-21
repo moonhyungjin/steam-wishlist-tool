@@ -67,16 +67,19 @@ export function RouletteReel({
     const viewport = viewportRef.current;
     const target = strip?.children[winnerIndex] as HTMLElement | undefined;
     if (!strip || !viewport || !target) return;
-    const centre = -(target.offsetLeft + target.offsetWidth / 2 - viewport.clientWidth / 2);
     // The spin stops somewhere inside the winner's tile, not dead centre, so the last tiles crawl
     // past the marker and the stop could still look like it might tip over. Visual only.
     // Kept so the result screen rests exactly where the spin stopped instead of snapping to centre.
-    if (spinning) stopAtRef.current = (Math.random() - 0.5) * target.offsetWidth * 0.7;
-    const end = centre + stopAtRef.current;
+    // Measured when used, not here: the pick bar's 돌리기 opens the dialog and spins at once, and
+    // the dialog only opens (showModal, in its effect) after this runs - until then every size is 0.
+    const end = () =>
+      -(target.offsetLeft + target.offsetWidth / 2 - viewport.clientWidth / 2) +
+      stopAtRef.current * target.offsetWidth;
+    if (spinning) stopAtRef.current = (Math.random() - 0.5) * 0.7;
     strip.style.transition = "none";
     if (!spinning) {
       // Skipped or finished: rest on the winner.
-      strip.style.transform = `translateX(${end}px)`;
+      strip.style.transform = `translateX(${end()}px)`;
       return;
     }
     strip.style.transform = "translateX(0px)";
@@ -94,9 +97,10 @@ export function RouletteReel({
     const go = () => {
       if (stopped) return;
       // Rests at the end once the animation is over (or cancelled by 건너뛰기).
-      strip.style.transform = `translateX(${end}px)`;
+      const to = `translateX(${end()}px)`;
+      strip.style.transform = to;
       anim = strip.animate(
-        [{ transform: "translateX(0px)" }, { transform: `translateX(${end}px)` }],
+        [{ transform: "translateX(0px)" }, { transform: to }],
         { duration: ms, easing: "cubic-bezier(0.1, 0.7, 0.08, 1)" },
       );
       anim.finished.then(finish, () => {});

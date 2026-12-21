@@ -99,3 +99,28 @@ test("a poll's picks and the roulette's picks never touch each other", async ({ 
   await page.getByTitle("더보기").click();
   await expect(page.locator(".moreActionsMenu").getByText("플레이 투표 만들기")).toBeDisabled();
 });
+
+test.describe("full-length spin", () => {
+  test.use({ reducedMotion: "no-preference" });
+
+  // The pick bar's 돌리기 opens the dialog and spins at once: the reel used to measure its stop
+  // while the dialog was still closed (every size 0), so it barely moved and then jumped.
+  test("a spin started from the pick bar travels along the reel", async ({ page }) => {
+    await mockApis(page, games);
+    await loadWishlist(page);
+    await expect(page.getByText("Game 1").first()).toBeVisible();
+    await menu(page, "룰렛: 뭐 살까?");
+    await dialog(page).getByRole("radio", { name: /직접 고르기/ }).click();
+    await dialog(page).getByRole("button", { name: "목록에서 고르기" }).click();
+    await page.getByText("Game 1").first().click();
+    await page.getByText("Game 2").first().click();
+    await page.locator(".rouletteBar").getByRole("button", { name: "돌리기" }).click();
+    await page.waitForTimeout(1500);
+    const x = await dialog(page)
+      .locator(".rouletteStrip")
+      .evaluate((s) => new DOMMatrix(getComputedStyle(s).transform).m41);
+    expect(x).toBeLessThan(-1000);
+    await dialog(page).getByRole("button", { name: "건너뛰기" }).click();
+    await expect(resultName(page)).toHaveText(/^Game [12]$/);
+  });
+});
