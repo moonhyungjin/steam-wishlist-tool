@@ -32,7 +32,6 @@ import {
   STEAM_ID_STORAGE_KEY,
   COUNTRY_STORAGE_KEY,
   VIEW_STATE_KEY,
-  CACHE_VERSION,
   ROW_HEIGHT,
   MOBILE_ROW_HEIGHT,
   CARD_MIN_WIDTH,
@@ -56,6 +55,7 @@ import { usePoll } from "./usePoll";
 import { useRoulette } from "./useRoulette";
 import { candidatesFrom } from "./roulette";
 import { useRefreshStamp } from "./useRefreshStamp";
+import { readListCache, restoredLibrary, restoredWishlist, writeListCache } from "./listCache";
 import { Sidebar } from "./components/Sidebar";
 import { Toolbar } from "./components/Toolbar";
 import { PollBar } from "./components/PollBar";
@@ -483,18 +483,7 @@ export default function Wishlist() {
     // persist a partially-scrubbed version - "don't remember me" should leave nothing behind, not
     // just hide the id digits specifically.
     if (!rememberMe) return;
-    try {
-      localStorage.setItem(
-        cacheKey,
-        JSON.stringify({
-          version: CACHE_VERSION,
-          country: countryRef.current,
-          steamId: steamIdValue,
-          items: itemsValue,
-          games: gamesValue,
-        }),
-      );
-    } catch {}
+    writeListCache(cacheKey, countryRef.current, steamIdValue, itemsValue, gamesValue);
   }
   // Progress callbacks fire per chunk; writing the whole cache blob that often is wasted work.
   const lastPersistAt = useRef<Record<string, number>>({});
@@ -1090,38 +1079,25 @@ export default function Wishlist() {
       const savedCountry = isSupportedCountry(savedCountryRaw) ? savedCountryRaw : DEFAULT_COUNTRY;
       countryRef.current = savedCountry;
       if (savedCountry !== DEFAULT_COUNTRY) setCountry(savedCountry);
-      const wl = JSON.parse(localStorage.getItem(WISHLIST_CACHE_KEY) ?? "null");
-      const lib = JSON.parse(localStorage.getItem(LIBRARY_CACHE_KEY) ?? "null");
+      const wl = readListCache(WISHLIST_CACHE_KEY);
+      const lib = readListCache(LIBRARY_CACHE_KEY);
       if (!savedId && wl?.steamId) setSteamId(wl.steamId);
       // The account this page opens on; a cache of any other account isn't shown under it (left
       // from before an account switch cleared such caches).
-      const restoredId = linkReturn?.steamId || savedId || wl?.steamId || lib?.steamId;
-      // A cache written before regions existed has no `country` and was necessarily KR. Prices in
-      // it are only usable for the same region. The library cache is kept across a region change
-      // (its names, images and playtime don't depend on it) with its prices blanked instead.
-      const wlCacheValid =
-        wl?.version === CACHE_VERSION &&
-        Array.isArray(wl?.items) &&
-        wl?.steamId === restoredId &&
-        (wl?.country ?? DEFAULT_COUNTRY) === savedCountry;
-      if (wlCacheValid) {
-        setWlItems(wl.items);
-        setWlOwnerId(wl.steamId);
-        setWlGames(wl.games ?? {});
-        resumeMissingGames("wishlist", wl.steamId, wl.items, wl.games ?? {});
+      const restoredId = linkReturn?.steamId || savedId || wl?.steamId || lib?.steamId || "";
+      const wlRestored = restoredWishlist(wl, restoredId, savedCountry);
+      if (wlRestored) {
+        setWlItems(wlRestored.items);
+        setWlOwnerId(wlRestored.steamId);
+        setWlGames(wlRestored.games);
+        resumeMissingGames("wishlist", wlRestored.steamId, wlRestored.items, wlRestored.games);
       }
       if (!savedId && !wl?.steamId && lib?.steamId) setSteamId(lib.steamId);
-      const libCacheValid =
-        lib?.version === CACHE_VERSION && Array.isArray(lib?.items) && lib?.steamId === restoredId;
-      if (libCacheValid) {
-        setLibItems(lib.items);
-        const libGamesCached: Record<number, Game> = lib.games
-          ? (lib.country ?? DEFAULT_COUNTRY) === savedCountry
-            ? lib.games
-            : stripRegionPrices(lib.games)
-          : {};
-        setLibGames(libGamesCached);
-        resumeMissingGames("library", lib.steamId, lib.items, libGamesCached);
+      const libRestored = restoredLibrary(lib, restoredId, savedCountry);
+      if (libRestored) {
+        setLibItems(libRestored.items);
+        setLibGames(libRestored.games);
+        resumeMissingGames("library", libRestored.steamId, libRestored.items, libRestored.games);
       }
       hydrateFromStorage();
       // Item/game caches are already restored above; only the profile still needs a fresh fetch to
@@ -1131,7 +1107,7 @@ export default function Wishlist() {
       // Has a remembered account, but the item cache for whichever view is currently showing
       // ("wishlist" at a first mount, unless returning from a Steam sign-in started on the library tab) wasn't restored above - without an explicit
       // reload, this account would just look empty instead of actually loading their data.
-      if (restoredId && !(startView === "wishlist" ? wlCacheValid : libCacheValid)) {
+      if (restoredId && !(startView === "wishlist" ? wlRestored : libRestored)) {
         setNeedsAutoLoad(true);
       }
       // Marks these seven maps as already belonging to this id, so if the very first explicit
@@ -1145,7 +1121,7 @@ export default function Wishlist() {
         // above - lets status/rating/achievements show up here without re-fetching the library.
         const pulled = syncFromServer(restoredId);
         // A restored library picks up its achievement checks where the last visit left them.
-        if (libCacheValid) {
+        if (libRestored) {
           const live = libraryLive(restoredId);
           void Promise.race([pulled, sleep(SYNC_WAIT_MS)]).then(() => {
             if (live()) startAchievementChecks(restoredId, live);
