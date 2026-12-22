@@ -55,6 +55,7 @@ import { usePoll } from "./usePoll";
 import { useRoulette } from "./useRoulette";
 import { candidatesFrom } from "./roulette";
 import { useRefreshStamp } from "./useRefreshStamp";
+import { useListState } from "./useListState";
 import { readListCache, restoredLibrary, restoredWishlist, writeListCache } from "./listCache";
 import { Sidebar } from "./components/Sidebar";
 import { Toolbar } from "./components/Toolbar";
@@ -95,25 +96,40 @@ const SYNC_WAIT_MS = 3000;
 export default function Wishlist() {
   const [view, setView] = useState<View>("wishlist");
 
-  const [wlItems, setWlItems] = useState<Item[]>([]);
+  const wishlistList = useListState();
+  const {
+    items: wlItems,
+    setItems: setWlItems,
+    games: wlGames,
+    setGames: setWlGames,
+    loading: wlLoading,
+    setLoading: setWlLoading,
+    progress: wlProgress,
+    setProgress: setWlProgress,
+    error: wlError,
+    setError: setWlError,
+    fetchedOnce: wlFetchedOnce,
+    setFetchedOnce: setWlFetchedOnce,
+  } = wishlistList;
   // The account whose wishlist wlItems is - not the id box, which can hold a half-typed other id.
   // 구매 후보 is kept under this one.
   const [wlOwnerId, setWlOwnerId] = useState("");
-  const [wlGames, setWlGames] = useState<Record<number, Game>>({});
-  const [wlLoading, setWlLoading] = useState(false);
-  const [wlProgress, setWlProgress] = useState({ done: 0, total: 0 });
-  const [wlError, setWlError] = useState("");
-  // Distinguishes "never fetched" from "fetched, got zero back" - the latter almost always means
-  // the target account's wishlist/library visibility is private, since Steam returns an empty
-  // result rather than an explicit permission error either way.
-  const [wlFetchedOnce, setWlFetchedOnce] = useState(false);
 
-  const [libItems, setLibItems] = useState<Item[]>([]);
-  const [libGames, setLibGames] = useState<Record<number, Game>>({});
-  const [libLoading, setLibLoading] = useState(false);
-  const [libProgress, setLibProgress] = useState({ done: 0, total: 0 });
-  const [libError, setLibError] = useState("");
-  const [libFetchedOnce, setLibFetchedOnce] = useState(false);
+  const libraryList = useListState();
+  const {
+    items: libItems,
+    setItems: setLibItems,
+    games: libGames,
+    setGames: setLibGames,
+    loading: libLoading,
+    setLoading: setLibLoading,
+    progress: libProgress,
+    setProgress: setLibProgress,
+    error: libError,
+    setError: setLibError,
+    fetchedOnce: libFetchedOnce,
+    setFetchedOnce: setLibFetchedOnce,
+  } = libraryList;
   // Games Steam was asked about and had no details for (delisted, tools, ...), so their rows say
   // so instead of "loading" for good.
   const [unresolvedGames, setUnresolvedGames] = useState<Set<number>>(() => new Set());
@@ -149,19 +165,9 @@ export default function Wishlist() {
   // rest): both tabs' lists - the one not being loaded would otherwise keep showing the old account
   // - and their caches, so a reload can't bring them back either, and the achievement pass's state.
   function clearListsForAccount(id: string) {
-    setWlItems([]);
+    wishlistList.reset();
     setWlOwnerId("");
-    setWlGames({});
-    setWlProgress({ done: 0, total: 0 });
-    setWlFetchedOnce(false);
-    setWlLoading(false);
-    setWlError("");
-    setLibItems([]);
-    setLibGames({});
-    setLibProgress({ done: 0, total: 0 });
-    setLibFetchedOnce(false);
-    setLibLoading(false);
-    setLibError("");
+    libraryList.reset();
     setUnresolvedGames(new Set());
     setCheckingAchievements(new Set());
     setQueuedAchievements(new Set());
@@ -850,9 +856,7 @@ export default function Wishlist() {
     list: Item[],
     cached: Record<number, Game>,
   ) {
-    const setGames = kind === "wishlist" ? setWlGames : setLibGames;
-    const setProgress = kind === "wishlist" ? setWlProgress : setLibProgress;
-    const setLoading = kind === "wishlist" ? setWlLoading : setLibLoading;
+    const { setGames, setProgress, setLoading } = kind === "wishlist" ? wishlistList : libraryList;
     const cacheKey = kind === "wishlist" ? WISHLIST_CACHE_KEY : LIBRARY_CACHE_KEY;
     const present = (games: Record<number, Game>) => list.filter((x) => games[x.appid]).length;
     setProgress({ done: present(cached), total: list.length });
